@@ -34,3 +34,9 @@ Thumbs.db
 # Secrets and credentials
 secrets/
 credentials.json
+
+# Raw dataset files
+data/raw/
+.env
+.env.*
+!.env.example
