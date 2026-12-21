@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+pymongo
+python-dotenv
+pydantic-settings
+PyJWT
+pwdlib[argon2]
+httpx
+pytest
