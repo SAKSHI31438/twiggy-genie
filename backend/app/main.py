@@ -1,6 +1,6 @@
 
 from contextlib import asynccontextmanager
-
+from app.api.routes import agent
 from fastapi import FastAPI
 
 from app.database.connection import db
@@ -17,6 +17,7 @@ from app.api.routes import (
 
 from app.mcp_server.server import mcp
 from app.mcp_server.auth import MCPBearerAuthMiddleware
+
 
 
 @asynccontextmanager
@@ -94,6 +95,12 @@ app.include_router(
     tags=["Orders"]
 )
 
+
+app.include_router(
+    agent.router,
+    prefix="/api/agent",
+    tags=["Genie AI Agent"]
+)
 
 @app.get("/")
 def root():

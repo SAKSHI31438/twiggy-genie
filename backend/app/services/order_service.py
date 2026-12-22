@@ -238,14 +238,6 @@ def place_order(user, confirmation_id):
 
     orders.insert_one(order)
 
-    confirmations.update_one(
-        {
-            "confirmation_id": confirmation_id,
-            "user_id": user["id"],
-            "used": False
-        },
-        {"$set": {"used": True, "used_at": now}}
-    )
 
     carts.update_one(
         {"user_id": user["id"]},
