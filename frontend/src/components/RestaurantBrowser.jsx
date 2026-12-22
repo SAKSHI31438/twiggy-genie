@@ -1,0 +1,327 @@
+import { useEffect, useState } from "react";
+import { commerceAPI } from "../api/client";
+import { useAuth } from "../context/AuthContext";
+import {
+  MapPin,
+  Plus,
+  Utensils,
+  ArrowLeft,
+  Star,
+  Clock,
+  Search,
+} from "lucide-react";
+
+export default function RestaurantBrowser({ onAddedToCart }) {
+  const { user } = useAuth();
+  const city = user?.city?.trim() || "";
+
+  const [restaurants, setRestaurants] = useState([]);
+  const [selectedRestaurant, setSelectedRestaurant] = useState(null);
+  const [dishes, setDishes] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [menuLoading, setMenuLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [adding, setAdding] = useState("");
+  const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadRestaurants() {
+      try {
+        setLoading(true);
+        setError("");
+        setRestaurants([]);
+        setSelectedRestaurant(null);
+        setDishes([]);
+
+        const result = await commerceAPI.restaurants(city);
+
+        const list = Array.isArray(result)
+          ? result
+          : result.restaurants || result.items || [];
+
+        if (!active) return;
+
+        const cityRestaurants = city
+          ? list.filter(
+              (restaurant) =>
+                (restaurant.city || "").trim().toLowerCase() ===
+                city.toLowerCase(),
+            )
+          : list;
+
+        setRestaurants(cityRestaurants);
+      } catch (err) {
+        if (active) setError(err.message);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    loadRestaurants();
+
+    return () => {
+      active = false;
+    };
+  }, [city]);
+
+  const openMenu = async (restaurant) => {
+    setSelectedRestaurant(restaurant);
+    setDishes([]);
+    setError("");
+    setMenuLoading(true);
+
+    try {
+      const restaurantId = restaurant.id || restaurant.restaurant_id;
+      const result = await commerceAPI.menu(restaurantId);
+
+      setDishes(
+        Array.isArray(result) ? result : result.dishes || result.items || [],
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setMenuLoading(false);
+    }
+  };
+
+  const addDish = async (dish) => {
+    const dishId = dish.id || dish.dish_id;
+
+    try {
+      setAdding(dishId);
+      setError("");
+
+      await commerceAPI.addToCart(dishId, 1);
+      onAddedToCart?.();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAdding("");
+    }
+  };
+
+  const filteredRestaurants = restaurants.filter((restaurant) => {
+    const searchText = search.toLowerCase();
+
+    return (
+      restaurant.name?.toLowerCase().includes(searchText) ||
+      restaurant.cuisine?.toLowerCase().includes(searchText)
+    );
+  });
+
+  if (loading) {
+    return (
+      <section className="browse-section">
+        <div className="browse-loading">
+          <Utensils size={32} />
+          <p>Finding restaurants in {city || "your location"}...</p>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="browse-section">
+      <div className="browse-header">
+        <div>
+          <span className="eyebrow">DISCOVER GOOD FOOD</span>
+          <h1>Restaurants near you</h1>
+          <p>Explore restaurants and discover something delicious.</p>
+        </div>
+
+        <div className="browse-location">
+          <MapPin size={17} />
+          <span>{city || "Your location"}</span>
+        </div>
+      </div>
+
+      {!selectedRestaurant && (
+        <>
+          <div className="browse-search">
+            <Search size={19} />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search restaurants or cuisines..."
+            />
+          </div>
+
+          <div className="browse-count">
+            <strong>{filteredRestaurants.length}</strong> restaurants found
+          </div>
+        </>
+      )}
+
+      {error && <div className="error-message">{error}</div>}
+
+      {selectedRestaurant ? (
+        <div className="menu-view">
+          <button
+            className="back-button"
+            onClick={() => {
+              setSelectedRestaurant(null);
+              setDishes([]);
+              setError("");
+            }}
+          >
+            <ArrowLeft size={17} />
+            Back to restaurants
+          </button>
+
+          <div className="selected-restaurant">
+            <div className="selected-restaurant-icon">
+              <Utensils size={30} />
+            </div>
+
+            <div>
+              <span className="eyebrow">RESTAURANT MENU</span>
+              <h2>{selectedRestaurant.name}</h2>
+              <p>{selectedRestaurant.cuisine}</p>
+              <div className="restaurant-meta">
+                <span>
+                  <Star size={14} fill="currentColor" />
+                  {selectedRestaurant.rating ?? "—"}
+                </span>
+                <span>
+                  <MapPin size={14} />
+                  {selectedRestaurant.city || city}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="menu-heading">
+            <div>
+              <h2>Explore the menu</h2>
+              <p>Choose your favourite dishes.</p>
+            </div>
+            <span>{dishes.length} items</span>
+          </div>
+
+          {menuLoading ? (
+            <div className="browse-loading">
+              <Utensils size={28} />
+              <p>Loading menu...</p>
+            </div>
+          ) : dishes.length === 0 ? (
+            <div className="browse-empty">
+              <Utensils size={30} />
+              <p>No dishes available at the moment.</p>
+            </div>
+          ) : (
+            <div className="food-grid">
+              {dishes.map((dish) => {
+                const dishId = dish.id || dish.dish_id;
+
+                return (
+                  <article className="food-card" key={dishId}>
+                    <div className="food-placeholder">
+                      <Utensils size={30} />
+                    </div>
+
+                    <div className="food-card-body">
+                      <div className="food-title-row">
+                        <h3>{dish.name}</h3>
+                        <span
+                          className={`veg-dot ${
+                            dish.veg_type === "nonveg"
+                              ? "nonveg-dot"
+                              : dish.veg_type === "egg"
+                                ? "egg-dot"
+                                : ""
+                          }`}
+                          title={dish.veg_type}
+                        >
+                          ●
+                        </span>
+                      </div>
+
+                      <p className="food-description">
+                        {dish.jain_friendly ? "Jain friendly · " : ""}
+                        {dish.prep_minutes
+                          ? `${dish.prep_minutes} min preparation`
+                          : "Freshly prepared"}
+                      </p>
+
+                      <div className="food-card-footer">
+                        <strong>₹{dish.price}</strong>
+
+                        <button
+                          className="add-button"
+                          onClick={() => addDish(dish)}
+                          disabled={adding === dishId}
+                        >
+                          <Plus size={16} />
+                          {adding === dishId ? "Adding..." : "Add"}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : filteredRestaurants.length > 0 ? (
+        <div className="restaurant-grid">
+          {filteredRestaurants.map((restaurant) => {
+            const restaurantId = restaurant.id || restaurant.restaurant_id;
+
+            return (
+              <article className="restaurant-card" key={restaurantId}>
+                <div className="restaurant-art">
+                  <div className="restaurant-art-circle">
+                    <Utensils size={35} />
+                  </div>
+                  <span className="restaurant-art-label">
+                    GOOD FOOD · GOOD MOOD
+                  </span>
+                </div>
+
+                <div className="restaurant-card-body">
+                  <div className="restaurant-title">
+                    <h3>{restaurant.name}</h3>
+                    <span className="rating-pill">
+                      <Star size={13} fill="currentColor" />
+                      {restaurant.rating ?? "—"}
+                    </span>
+                  </div>
+
+                  <p className="restaurant-cuisine">
+                    {restaurant.cuisine || "Multi-cuisine"}
+                  </p>
+
+                  <div className="restaurant-meta">
+                    <span>
+                      <MapPin size={14} />
+                      {restaurant.city || city || "India"}
+                    </span>
+                    <span>
+                      <Clock size={14} />
+                      {restaurant.is_open === false ? "Closed" : "Available"}
+                    </span>
+                  </div>
+
+                  <button
+                    className="primary-button"
+                    onClick={() => openMenu(restaurant)}
+                  >
+                    Explore menu
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="browse-empty">
+          <Utensils size={35} />
+          <h3>No restaurants found in {city || "this location"}</h3>
+          <p>Try changing your delivery city in My Profile.</p>
+        </div>
+      )}
+    </section>
+  );
+}
