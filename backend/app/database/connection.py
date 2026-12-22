@@ -14,7 +14,8 @@ if not MONGODB_URI:
 
 client = MongoClient(
     MONGODB_URI,
-    serverSelectionTimeoutMS=5000
+    serverSelectionTimeoutMS=5000,
+    tz_aware=True
 )
 
 db = client[DATABASE_NAME]

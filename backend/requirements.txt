@@ -1,9 +1,9 @@
 fastapi
 uvicorn[standard]
-pymongo
+pymongo[srv]
 python-dotenv
-pydantic-settings
+pydantic
 PyJWT
 pwdlib[argon2]
-httpx
 pytest
+httpx
