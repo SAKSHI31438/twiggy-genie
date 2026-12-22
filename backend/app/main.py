@@ -1,5 +1,8 @@
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+
 from app.database.connection import db
 
 from app.api.routes import (
@@ -11,31 +14,42 @@ from app.api.routes import (
     cart,
     orders
 )
-from app.database.indexes import (
-    create_commerce_indexes,
-    create_dataset_indexes
-)
+
+from app.mcp_server.server import mcp
+from app.mcp_server.auth import MCPBearerAuthMiddleware
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Start the MCP Streamable HTTP session manager.
+    async with mcp.session_manager.run():
+        yield
+
 
 app = FastAPI(
     title="Twiggy Genie API",
-    description="Food ordering backend with FastAPI and MongoDB",
-    version="1.0.0"
+    description="Food ordering API and remote MCP server",
+    version="1.0.0",
+    lifespan=lifespan
 )
-create_commerce_indexes()
-create_dataset_indexes()
 
-# User collection indexes
+# Apply bearer authentication to the MCP endpoint.
+app.add_middleware(MCPBearerAuthMiddleware)
+
+
+# User indexes
 db["users"].create_index("email", unique=True)
 db["users"].create_index("id", unique=True)
 
-# Commerce collection indexes
+# Commerce indexes
 db["carts"].create_index("user_id", unique=True)
 db["orders"].create_index("order_id", unique=True)
 db["orders"].create_index("user_id")
 db["confirmations"].create_index("confirmation_id", unique=True)
 db["confirmations"].create_index("user_id")
 
-# Authentication and profile APIs
+
+# Phase 2 APIs
 app.include_router(
     auth.router,
     prefix="/api/auth",
@@ -54,7 +68,8 @@ app.include_router(
     tags=["Evaluation"]
 )
 
-# Commerce APIs
+
+# Phase 3 APIs
 app.include_router(
     restaurants.router,
     prefix="/api/restaurants",
@@ -92,3 +107,8 @@ def health():
     return {
         "status": "healthy"
     }
+
+
+# Mount MCP after registering normal REST routes.
+# The SDK's default Streamable HTTP path is /mcp.
+app.mount("/", mcp.streamable_http_app())
