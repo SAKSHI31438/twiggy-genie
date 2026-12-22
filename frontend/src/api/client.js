@@ -22,6 +22,106 @@ export async function apiRequest(endpoint, options = {}) {
   return data;
 }
 
+// --------------------------------------------------
+// SSE STREAM READER
+// --------------------------------------------------
+
+async function streamRequest(endpoint, payload, onEvent, signal) {
+  const token = localStorage.getItem("twiggy_token");
+
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+
+    throw new Error(
+      errorData.detail || errorData.message || "Unable to connect to Genie",
+    );
+  }
+
+  if (!response.body) {
+    throw new Error("Streaming is not supported by this response");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+
+  let buffer = "";
+
+  const processEvent = (rawEvent) => {
+    if (!rawEvent.trim()) return;
+
+    let eventName = "message";
+    const dataLines = [];
+
+    rawEvent.split(/\r?\n/).forEach((line) => {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      }
+
+      if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    });
+
+    if (!dataLines.length) return;
+
+    const rawData = dataLines.join("\n");
+
+    let data;
+
+    try {
+      data = JSON.parse(rawData);
+    } catch {
+      data = { text: rawData };
+    }
+
+    onEvent?.({
+      event: eventName,
+      data,
+    });
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+
+      if (done) break;
+
+      buffer += decoder.decode(value, {
+        stream: true,
+      });
+
+      const events = buffer.split(/\r?\n\r?\n/);
+
+      buffer = events.pop() || "";
+
+      events.forEach(processEvent);
+    }
+
+    buffer += decoder.decode();
+
+    if (buffer.trim()) {
+      processEvent(buffer);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+// --------------------------------------------------
+// AUTH APIs
+// --------------------------------------------------
+
 export const authAPI = {
   signup: (payload) =>
     apiRequest("/api/auth/signup", {
@@ -36,6 +136,10 @@ export const authAPI = {
     }),
 };
 
+// --------------------------------------------------
+// AGENT APIs
+// --------------------------------------------------
+
 export const agentAPI = {
   chat: (payload) =>
     apiRequest("/api/agent/chat", {
@@ -43,12 +147,19 @@ export const agentAPI = {
       body: JSON.stringify(payload),
     }),
 
+  streamChat: (payload, onEvent, signal) =>
+    streamRequest("/api/agent/chat/stream", payload, onEvent, signal),
+
   confirmOrder: (payload) =>
     apiRequest("/api/agent/confirm-order", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
 };
+
+// --------------------------------------------------
+// COMMERCE APIs
+// --------------------------------------------------
 
 export const commerceAPI = {
   restaurants: (city) =>
@@ -61,7 +172,10 @@ export const commerceAPI = {
   addToCart: (dishId, quantity = 1) =>
     apiRequest("/api/cart/items", {
       method: "POST",
-      body: JSON.stringify({ dish_id: dishId, quantity }),
+      body: JSON.stringify({
+        dish_id: dishId,
+        quantity,
+      }),
     }),
 
   removeFromCart: (dishId) =>
@@ -69,7 +183,10 @@ export const commerceAPI = {
       method: "DELETE",
     }),
 
-  clearCart: () => apiRequest("/api/cart/", { method: "DELETE" }),
+  clearCart: () =>
+    apiRequest("/api/cart/", {
+      method: "DELETE",
+    }),
 
   orders: () => apiRequest("/api/orders/"),
 

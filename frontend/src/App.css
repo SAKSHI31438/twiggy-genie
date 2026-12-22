@@ -2477,3 +2477,156 @@ button.primary-button:hover,
     font-size: 23px;
   }
 }
+/* ========================================
+   PHASE 7 - STREAMING & TOOL TRACE
+======================================== */
+
+.message-avatar {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff0e2;
+  color: var(--primary);
+  margin-right: 10px;
+}
+
+.message.user .message-avatar {
+  order: 2;
+  margin-left: 10px;
+  margin-right: 0;
+  background: #f0e8ff;
+  color: #7046b8;
+}
+
+.message-content {
+  min-width: 0;
+  max-width: calc(100% - 45px);
+}
+
+.message-content .message-bubble {
+  max-width: 100%;
+}
+
+.tool-trace {
+  margin-top: 12px;
+  padding: 12px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  font-size: 12px;
+  max-width: 100%;
+}
+
+.tool-trace-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  color: var(--text);
+}
+
+.tool-trace-item {
+  padding: 10px;
+  margin-top: 7px;
+  background: #fffaf5;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.tool-trace-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+
+.tool-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tool-status.running {
+  color: #a66a00;
+}
+
+.tool-status.success {
+  color: #16834a;
+}
+
+.tool-status.error {
+  color: #c83232;
+}
+
+.tool-trace-item details {
+  margin-top: 9px;
+}
+
+.tool-trace-item summary {
+  cursor: pointer;
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.tool-trace-item pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 10px;
+  margin-top: 8px;
+  background: #f7f7f7;
+  border-radius: 7px;
+  font-size: 11px;
+}
+
+.chat-input-area button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.chat-input-area button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.typing-indicator {
+  display: inline-block;
+  animation: genie-pulse 1.2s infinite ease-in-out;
+}
+
+@keyframes genie-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 600px) {
+  .message-content {
+    max-width: calc(100% - 42px);
+  }
+
+  .tool-trace-title {
+    align-items: flex-start;
+  }
+
+  .tool-trace-item pre {
+    font-size: 10px;
+  }
+}

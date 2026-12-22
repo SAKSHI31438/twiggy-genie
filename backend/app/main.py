@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 from app.api.routes import agent
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.database.connection import db
 
@@ -36,7 +37,16 @@ app = FastAPI(
 
 # Apply bearer authentication to the MCP endpoint.
 app.add_middleware(MCPBearerAuthMiddleware)
-
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # User indexes
 db["users"].create_index("email", unique=True)

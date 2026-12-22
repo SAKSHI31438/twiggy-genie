@@ -13,6 +13,9 @@ from app.services.order_service import (
     track_order,
     simulate_order_status
 )
+from fastapi import APIRouter, Depends, HTTPException
+from app.auth.dependencies import get_current_user
+from app.database.connection import db
 
 router = APIRouter()
 
@@ -70,3 +73,21 @@ def simulate(
         current_user["id"],
         order_id
     )
+@router.get("/")
+def get_my_orders(user=Depends(get_current_user)):
+    orders = list(
+        db.orders.find(
+            {"user_id": user["id"]}
+        ).sort("created_at", -1)
+    )
+
+    result = []
+
+    for order in orders:
+        order.pop("_id", None)
+        result.append(order)
+
+    return {
+        "orders": result,
+        "total_orders": len(result)
+    }

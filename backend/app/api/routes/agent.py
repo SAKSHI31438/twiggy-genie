@@ -1,4 +1,4 @@
-
+import json
 from uuid import uuid4
 
 from fastapi import (
@@ -7,6 +7,7 @@ from fastapi import (
     HTTPException,
     Request
 )
+from fastapi.responses import StreamingResponse
 
 from app.auth.dependencies import get_current_user
 
@@ -16,7 +17,11 @@ from app.schemas.agent import (
     ConfirmOrderRequest
 )
 
-from app.agent.genie_agent import run_genie_agent
+from app.agent.genie_agent import (
+    run_genie_agent,
+    stream_genie_agent
+)
+
 from app.agent.mcp_client import call_mcp_tool
 
 
@@ -43,6 +48,21 @@ def get_bearer_token(request: Request) -> str:
 
     return token.strip()
 
+
+def sse_event(event: str, data: dict) -> str:
+    """Format one Server-Sent Event."""
+    payload = json.dumps(
+        data,
+        ensure_ascii=False,
+        default=str
+    )
+
+    return f"event: {event}\ndata: {payload}\n\n"
+
+
+# --------------------------------------------------
+# NORMAL CHAT - EXISTING ENDPOINT
+# --------------------------------------------------
 
 @router.post(
     "/chat",
@@ -81,6 +101,62 @@ def chat_with_genie(
         )
 
 
+# --------------------------------------------------
+# SSE STREAMING CHAT - NEW ENDPOINT
+# --------------------------------------------------
+
+@router.post("/chat/stream")
+def stream_chat_with_genie(
+    payload: AgentChatRequest,
+    request: Request,
+    user: dict = Depends(get_current_user)
+):
+
+    token = get_bearer_token(request)
+
+    conversation_id = (
+        payload.conversation_id or str(uuid4())
+    )
+
+    def event_generator():
+
+        # Send conversation ID immediately.
+        yield sse_event(
+            "connected",
+            {
+                "conversation_id": conversation_id
+            }
+        )
+
+        for event in stream_genie_agent(
+            user=user,
+            access_token=token,
+            conversation_id=conversation_id,
+            message=payload.message
+        ):
+            event_name = event.get("event", "message")
+            event_data = event.get("data", {})
+
+            yield sse_event(
+                event_name,
+                event_data
+            )
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
+
+
+# --------------------------------------------------
+# CONFIRM ORDER - SEPARATE USER ACTION
+# --------------------------------------------------
+
 @router.post("/confirm-order")
 def confirm_order(
     payload: ConfirmOrderRequest,
@@ -104,6 +180,13 @@ def confirm_order(
                 "confirmation_id": payload.confirmation_id
             }
         )
+
+        # Return parsed JSON when MCP returns JSON text.
+        if isinstance(result, str):
+            try:
+                result = json.loads(result)
+            except (ValueError, TypeError):
+                pass
 
         return {
             "message": "Order confirmation processed",

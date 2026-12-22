@@ -1,14 +1,22 @@
-import { useState } from "react";
-import { agentAPI, commerceAPI } from "../api/client";
-import { UserRound, Bot } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
+import {
+  UserRound,
+  Bot,
+  Send,
+  Wrench,
+  CheckCircle2,
+  LoaderCircle,
+  XCircle,
+} from "lucide-react";
 
-// Extract Order ID from different possible backend response formats.
-function extractOrderId(value, depth = 0) {
+import { agentAPI } from "../api/client";
+
+function getOrderId(value, depth = 0) {
   if (!value || depth > 6) return null;
 
   if (typeof value === "string") {
     try {
-      return extractOrderId(JSON.parse(value), depth + 1);
+      return getOrderId(JSON.parse(value), depth + 1);
     } catch {
       return null;
     }
@@ -16,255 +24,401 @@ function extractOrderId(value, depth = 0) {
 
   if (Array.isArray(value)) {
     for (const item of value) {
-      const found = extractOrderId(item, depth + 1);
+      const found = getOrderId(item, depth + 1);
       if (found) return found;
     }
+
     return null;
   }
 
-  if (typeof value !== "object") return null;
+  if (typeof value === "object") {
+    if (value.order_id) {
+      return value.order_id;
+    }
 
-  const directId =
-    value.order_id ||
-    value.orderId ||
-    value.order?.order_id ||
-    value.order?.orderId ||
-    value.order?.id;
-
-  if (directId) return String(directId);
-
-  // MCP and API responses can wrap the actual result.
-  const possibleContainers = [
-    value.data,
-    value.result,
-    value.structuredContent,
-    value.content,
-    value.order,
-    value.response,
-  ];
-
-  for (const item of possibleContainers) {
-    const found = extractOrderId(item, depth + 1);
-    if (found) return found;
-  }
-
-  // MCP text responses sometimes contain JSON.
-  if (typeof value.text === "string") {
-    const found = extractOrderId(value.text, depth + 1);
-    if (found) return found;
+    for (const item of Object.values(value)) {
+      const found = getOrderId(item, depth + 1);
+      if (found) return found;
+    }
   }
 
   return null;
 }
 
-// Fallback: retrieve the latest order saved for this user.
-async function getLatestOrderId() {
-  const response = await commerceAPI.orders();
-
-  const orders = Array.isArray(response)
-    ? response
-    : response?.orders || response?.data?.orders || response?.data || [];
-
-  if (!Array.isArray(orders) || orders.length === 0) {
-    return null;
-  }
-
-  const latestOrder = orders[0];
-
-  return latestOrder.order_id || latestOrder.orderId || latestOrder.id || null;
-}
-
 export default function Chat({ onCartUpdate, onTrackOrder }) {
   const [messages, setMessages] = useState([
     {
+      id: "welcome",
       role: "assistant",
       content: "Hi! I'm Twiggy Genie. What would you like to eat today?",
+      tools: [],
     },
   ]);
 
-  const [message, setMessage] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [conversationId] = useState(() => crypto.randomUUID());
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [confirmingId, setConfirmingId] = useState(null);
 
-  const sendMessage = async () => {
-    if (!message.trim() || loading) return;
+  const [conversationId, setConversationId] = useState(null);
 
-    const currentMessage = message.trim();
+  const messagesEndRef = useRef(null);
+  const inputRef = useRef(null);
 
-    setMessages((prev) => [...prev, { role: "user", content: currentMessage }]);
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({
+      behavior: "smooth",
+    });
+  }, [messages]);
 
-    setMessage("");
-    setLoading(true);
+  const updateAssistantMessage = (messageId, updater) => {
+    setMessages((previous) =>
+      previous.map((message) =>
+        message.id === messageId ? updater(message) : message,
+      ),
+    );
+  };
+
+  const sendMessage = async (event) => {
+    event?.preventDefault();
+
+    const userMessage = input.trim();
+
+    if (!userMessage || sending) return;
+
+    setInput("");
+    setSending(true);
+
+    const userMessageId = crypto.randomUUID();
+    const assistantMessageId = crypto.randomUUID();
+
+    setMessages((previous) => [
+      ...previous,
+      {
+        id: userMessageId,
+        role: "user",
+        content: userMessage,
+      },
+      {
+        id: assistantMessageId,
+        role: "assistant",
+        content: "",
+        tools: [],
+        confirmation_id: null,
+        order_id: null,
+        streaming: true,
+      },
+    ]);
 
     try {
-      const result = await agentAPI.chat({
-        message: currentMessage,
-        conversation_id: conversationId,
-      });
-
-      setMessages((prev) => [
-        ...prev,
+      await agentAPI.streamChat(
         {
-          role: "assistant",
-          content: result.reply,
-          confirmationId: result.confirmation_id || null,
+          message: userMessage,
+          conversation_id: conversationId,
         },
-      ]);
 
-      onCartUpdate?.();
+        async ({ event: eventName, data }) => {
+          // ----------------------------------------
+          // CONNECTION
+          // ----------------------------------------
+
+          if (eventName === "connected") {
+            if (data.conversation_id) {
+              setConversationId(data.conversation_id);
+            }
+          }
+
+          // ----------------------------------------
+          // AI TOKEN
+          // ----------------------------------------
+          else if (eventName === "token") {
+            updateAssistantMessage(assistantMessageId, (message) => ({
+              ...message,
+              content: message.content + (data.text || ""),
+            }));
+          }
+
+          // ----------------------------------------
+          // TOOL STARTED
+          // ----------------------------------------
+          else if (eventName === "tool_start") {
+            updateAssistantMessage(assistantMessageId, (message) => ({
+              ...message,
+              tools: [
+                ...(message.tools || []),
+                {
+                  tool_call_id: data.tool_call_id,
+                  tool: data.tool,
+                  arguments: data.arguments,
+                  status: "running",
+                  result: null,
+                },
+              ],
+            }));
+          }
+
+          // ----------------------------------------
+          // TOOL RESULT
+          // ----------------------------------------
+          else if (eventName === "tool_result") {
+            updateAssistantMessage(assistantMessageId, (message) => ({
+              ...message,
+              tools: (message.tools || []).map((tool) => {
+                const matches =
+                  tool.tool_call_id === data.tool_call_id ||
+                  (!data.tool_call_id &&
+                    tool.tool === data.tool &&
+                    tool.status === "running");
+
+                return matches
+                  ? {
+                      ...tool,
+                      status: data.status === "error" ? "error" : "success",
+                      result: data.result,
+                    }
+                  : tool;
+              }),
+            }));
+          }
+
+          // ----------------------------------------
+          // CART REFRESH
+          // ----------------------------------------
+          else if (eventName === "cart_update") {
+            try {
+              await onCartUpdate?.();
+            } catch (error) {
+              console.error("Cart refresh failed:", error);
+            }
+          }
+
+          // ----------------------------------------
+          // FINAL RESPONSE
+          // ----------------------------------------
+          else if (eventName === "done") {
+            updateAssistantMessage(assistantMessageId, (message) => ({
+              ...message,
+              content: message.content || data.reply || "Done.",
+              confirmation_id: data.confirmation_id || null,
+              streaming: false,
+            }));
+          }
+
+          // ----------------------------------------
+          // STREAM ERROR
+          // ----------------------------------------
+          else if (eventName === "error") {
+            updateAssistantMessage(assistantMessageId, (message) => ({
+              ...message,
+              content:
+                message.content +
+                (message.content ? "\n\n" : "") +
+                `Sorry, something went wrong: ${
+                  data.message || "Unknown error"
+                }`,
+              streaming: false,
+            }));
+          }
+        },
+      );
     } catch (error) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: `Error: ${error.message}`,
-        },
-      ]);
+      updateAssistantMessage(assistantMessageId, (message) => ({
+        ...message,
+        content:
+          message.content || `Unable to connect to Genie: ${error.message}`,
+        streaming: false,
+      }));
     } finally {
-      setLoading(false);
+      setSending(false);
+      inputRef.current?.focus();
     }
   };
 
-  const confirmOrder = async (confirmationId, index) => {
-    if (loading || !confirmationId) return;
+  // ------------------------------------------------
+  // EXPLICIT ORDER CONFIRMATION
+  // ------------------------------------------------
 
-    setLoading(true);
+  const confirmOrder = async (messageId, confirmationId) => {
+    if (!confirmationId || confirmingId) return;
 
-    // Mark the confirmation as being processed immediately.
-    setMessages((prev) =>
-      prev.map((item, i) =>
-        i === index ? { ...item, confirming: true } : item,
-      ),
-    );
+    setConfirmingId(messageId);
 
     try {
-      const result = await agentAPI.confirmOrder({
+      const response = await agentAPI.confirmOrder({
         confirmation_id: confirmationId,
         confirmed: true,
       });
 
-      // First try to get the ID directly from the response.
-      let orderId = extractOrderId(result);
+      const orderId = getOrderId(response);
 
-      // If missing, retrieve the latest saved order.
-      if (!orderId) {
-        try {
-          orderId = await getLatestOrderId();
-        } catch (lookupError) {
-          console.error("Could not retrieve latest order:", lookupError);
-        }
-      }
+      updateAssistantMessage(messageId, (message) => ({
+        ...message,
+        order_id: orderId,
+        confirmation_id: null,
+        order_placed: true,
+        content:
+          message.content + "\n\nYour order has been placed successfully!",
+      }));
 
-      setMessages((prev) =>
-        prev.map((item, i) =>
-          i === index
-            ? {
-                ...item,
-                confirmationId: null,
-                confirming: false,
-                orderId: orderId || null,
-                orderPlaced: true,
-                content: orderId
-                  ? "Your order has been placed successfully!"
-                  : "Your order appears to be placed successfully. Please check My Orders to view its Order ID.",
-              }
-            : item,
-        ),
-      );
-
-      onCartUpdate?.();
+      await onCartUpdate?.();
     } catch (error) {
-      // Do not automatically retry: the backend may already have placed it.
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: `We could not verify the order status: ${error.message}. Please check My Orders before trying again.`,
-        },
-      ]);
+      updateAssistantMessage(messageId, (message) => ({
+        ...message,
+        content:
+          message.content + `\n\nUnable to place your order: ${error.message}`,
+      }));
     } finally {
-      setLoading(false);
+      setConfirmingId(null);
     }
   };
+
+  // ------------------------------------------------
+  // RENDER
+  // ------------------------------------------------
 
   return (
     <div className="chat-container">
       <div className="chat-messages">
-        {messages.map((item, index) => (
-          <div key={index} className={`message ${item.role}`}>
+        {messages.map((message) => (
+          <div key={message.id} className={`message ${message.role}`}>
             <div className="message-avatar">
-              {item.role === "user" ? (
+              {message.role === "user" ? (
                 <UserRound size={19} />
               ) : (
-                <Bot size={20} />
+                <Bot size={19} />
               )}
             </div>
 
-            <div className="message-bubble">
-              <p>{item.content}</p>
+            <div className="message-content">
+              <div className="message-bubble">
+                <p>{message.content}</p>
 
-              {item.confirmationId && (
+                {message.streaming && !message.content && (
+                  <span className="typing-indicator">Genie is thinking...</span>
+                )}
+              </div>
+
+              {/* TOOL EXECUTION TRACE */}
+
+              {message.tools?.length > 0 && (
+                <div className="tool-trace">
+                  <div className="tool-trace-heading">
+                    <Wrench size={15} />
+                    <strong>AI Tool Execution</strong>
+                  </div>
+
+                  {message.tools.map((tool, index) => (
+                    <div
+                      className="tool-trace-item"
+                      key={tool.tool_call_id || `${tool.tool}-${index}`}
+                    >
+                      <div className="tool-trace-title">
+                        <span>{tool.tool}</span>
+
+                        {tool.status === "running" && (
+                          <span className="tool-status running">
+                            <LoaderCircle size={13} />
+                            Running
+                          </span>
+                        )}
+
+                        {tool.status === "success" && (
+                          <span className="tool-status success">
+                            <CheckCircle2 size={13} />
+                            Completed
+                          </span>
+                        )}
+
+                        {tool.status === "error" && (
+                          <span className="tool-status error">
+                            <XCircle size={13} />
+                            Failed
+                          </span>
+                        )}
+                      </div>
+
+                      {tool.result && (
+                        <details>
+                          <summary>View tool result</summary>
+                          <pre>{tool.result}</pre>
+                        </details>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* ORDER CONFIRMATION */}
+
+              {message.confirmation_id && (
                 <div className="order-reference">
-                  <p>
-                    <strong>Order Confirmation ID</strong>
-                  </p>
+                  <h4>Order Preview Ready</h4>
 
-                  <code>{item.confirmationId}</code>
+                  <p>Confirmation ID:</p>
+
+                  <code>{message.confirmation_id}</code>
 
                   <button
-                    disabled={loading || item.confirming}
-                    onClick={() => confirmOrder(item.confirmationId, index)}
+                    onClick={() =>
+                      confirmOrder(message.id, message.confirmation_id)
+                    }
+                    disabled={confirmingId === message.id}
                   >
-                    {item.confirming
+                    {confirmingId === message.id
                       ? "Placing Order..."
-                      : "Confirm and Place Order"}
+                      : "Confirm & Place Order"}
                   </button>
                 </div>
               )}
 
-              {item.orderId && (
+              {/* ORDER PLACED */}
+
+              {message.order_placed && (
                 <div className="order-reference">
-                  <p>
-                    <strong>Your Order ID</strong>
-                  </p>
+                  <h4>Order Placed Successfully</h4>
 
-                  <code>{item.orderId}</code>
+                  {message.order_id ? (
+                    <>
+                      <p>Order ID:</p>
 
-                  <button onClick={() => onTrackOrder?.(item.orderId)}>
-                    Track This Order
-                  </button>
-                </div>
-              )}
+                      <code>{message.order_id}</code>
 
-              {item.orderPlaced && !item.orderId && (
-                <div className="order-reference">
-                  <p>Your order details are available in My Orders.</p>
+                      <button onClick={() => onTrackOrder?.(message.order_id)}>
+                        Track This Order
+                      </button>
+                    </>
+                  ) : (
+                    <p>
+                      Your order was submitted. Check My Orders for its order
+                      ID.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
           </div>
         ))}
 
-        {loading && (
-          <p className="typing-indicator">
-            Twiggy is processing your request...
-          </p>
-        )}
+        <div ref={messagesEndRef} />
       </div>
 
-      <div className="chat-input-area">
+      {/* MESSAGE INPUT */}
+
+      <form className="chat-input-area" onSubmit={sendMessage}>
         <input
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-          placeholder="Ask Twiggy to find your favourite food..."
-          disabled={loading}
+          ref={inputRef}
+          type="text"
+          value={input}
+          onChange={(event) => setInput(event.target.value)}
+          placeholder="Ask Genie what you want to eat..."
+          disabled={sending}
         />
 
-        <button onClick={sendMessage} disabled={loading || !message.trim()}>
-          Send
+        <button type="submit" disabled={sending || !input.trim()}>
+          {sending ? <LoaderCircle size={18} /> : <Send size={18} />}
+
+          <span>{sending ? "Sending" : "Send"}</span>
         </button>
-      </div>
+      </form>
     </div>
   );
 }
