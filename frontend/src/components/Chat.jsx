@@ -104,6 +104,8 @@ export default function Chat({ onCartUpdate, onTrackOrder }) {
         content: "",
         tools: [],
         confirmation_id: null,
+        requires_additional_confirmation: false,
+        high_value_prompted: false,
         order_id: null,
         streaming: true,
       },
@@ -199,6 +201,9 @@ export default function Chat({ onCartUpdate, onTrackOrder }) {
               ...message,
               content: message.content || data.reply || "Done.",
               confirmation_id: data.confirmation_id || null,
+              requires_additional_confirmation:
+                data.requires_additional_confirmation === true,
+              high_value_prompted: false,
               streaming: false,
             }));
           }
@@ -237,8 +242,22 @@ export default function Chat({ onCartUpdate, onTrackOrder }) {
   // EXPLICIT ORDER CONFIRMATION
   // ------------------------------------------------
 
-  const confirmOrder = async (messageId, confirmationId) => {
+  const confirmOrder = async (
+    messageId,
+    confirmationId,
+    requiresAdditionalConfirmation,
+    highValuePrompted,
+  ) => {
     if (!confirmationId || confirmingId) return;
+
+    // First click only asks for the additional confirmation.
+    if (requiresAdditionalConfirmation && !highValuePrompted) {
+      updateAssistantMessage(messageId, (message) => ({
+        ...message,
+        high_value_prompted: true,
+      }));
+      return;
+    }
 
     setConfirmingId(messageId);
 
@@ -246,6 +265,7 @@ export default function Chat({ onCartUpdate, onTrackOrder }) {
       const response = await agentAPI.confirmOrder({
         confirmation_id: confirmationId,
         confirmed: true,
+        high_value_confirmed: requiresAdditionalConfirmation ? true : false,
       });
 
       const orderId = getOrderId(response);
@@ -354,18 +374,45 @@ export default function Chat({ onCartUpdate, onTrackOrder }) {
                   <h4>Order Preview Ready</h4>
 
                   <p>Confirmation ID:</p>
-
                   <code>{message.confirmation_id}</code>
+
+                  {message.requires_additional_confirmation &&
+                    !message.high_value_prompted && (
+                      <p>
+                        This order exceeds ₹2,000. Please review the amount
+                        carefully. The app will ask for one additional
+                        confirmation.
+                      </p>
+                    )}
+
+                  {message.requires_additional_confirmation &&
+                    message.high_value_prompted && (
+                      <p>
+                        <strong>Additional confirmation required:</strong>
+                        You are confirming an order above ₹2,000. Please click
+                        below only if you want to proceed.
+                      </p>
+                    )}
 
                   <button
                     onClick={() =>
-                      confirmOrder(message.id, message.confirmation_id)
+                      confirmOrder(
+                        message.id,
+                        message.confirmation_id,
+                        message.requires_additional_confirmation,
+                        message.high_value_prompted,
+                      )
                     }
                     disabled={confirmingId === message.id}
                   >
                     {confirmingId === message.id
                       ? "Placing Order..."
-                      : "Confirm & Place Order"}
+                      : message.requires_additional_confirmation &&
+                          message.high_value_prompted
+                        ? "I Confirm – Place Order"
+                        : message.requires_additional_confirmation
+                          ? "Review & Continue"
+                          : "Confirm & Place Order"}
                   </button>
                 </div>
               )}
