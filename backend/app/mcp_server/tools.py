@@ -277,18 +277,18 @@ def register_tools(mcp):
 
     @mcp.tool()
     def place_order(
-        confirmation_id: str
-    ) -> PlaceOrderOutput:
-        """Place the order only after validating the authenticated user's valid, unused and unexpired confirmation ID."""
+        confirmation_id: str,
+        high_value_confirmed: bool = False
+    ):
+        """Place an order using a valid, user-owned confirmation ID."""
 
         user = get_mcp_user()
 
-        result = service_place_order(
+        return order_service.place_order(
             user,
-            confirmation_id
+            confirmation_id,
+            high_value_confirmed=high_value_confirmed
         )
-
-        return PlaceOrderOutput.model_validate(result)
 
     # --------------------------------------------------
     # TOOL 7: TRACK ORDER

@@ -25,3 +25,4 @@ class AgentChatResponse(BaseModel):
 class ConfirmOrderRequest(BaseModel):
     confirmation_id: str = Field(min_length=1)
     confirmed: bool = False
+    high_value_confirmed: bool = False

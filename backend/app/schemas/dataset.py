@@ -24,10 +24,11 @@ class DishSchema(BaseModel):
     id: str
     restaurant_id: str
     name: str
-    veg_type: str
+    veg_type: Literal["veg", "egg", "nonveg"]
     jain_friendly: bool
     spice_level: int = Field(ge=0, le=5)
     allergens: list[str]
     price: float
     prep_minutes: int
     rating: float
+    is_available: bool = True

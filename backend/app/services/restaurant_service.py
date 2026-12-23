@@ -1,5 +1,5 @@
-
 from math import radians, sin, cos, sqrt, atan2
+
 from app.database.connection import db
 
 restaurants_collection = db["restaurants"]
@@ -8,7 +8,6 @@ dishes_collection = db["dishes"]
 
 def calculate_distance(lat1, lng1, lat2, lng2):
     """Calculate geographical distance in kilometres using Haversine."""
-
     earth_radius = 6371
 
     lat1, lng1, lat2, lng2 = map(
@@ -24,21 +23,36 @@ def calculate_distance(lat1, lng1, lat2, lng2):
     )
 
     c = 2 * atan2(sqrt(a), sqrt(1 - a))
-
     return earth_radius * c
 
 
-def is_dish_allowed(dish, diet, allergens):
-    """Check whether a dish satisfies a user's dietary restrictions."""
+def is_dish_available(dish):
+    """Missing availability field is treated as available for legacy data."""
+    return dish.get("is_available", True) is True
 
-    veg_type = dish.get("veg_type")
-    allergens = {item.lower() for item in allergens}
-    dish_allergens = {
-        item.lower() for item in dish.get("allergens", [])
+
+def is_dish_allowed(dish, diet, allergens):
+    """Validate availability, allergens and dietary restrictions."""
+
+    if not is_dish_available(dish):
+        return False
+
+    veg_type = str(dish.get("veg_type", "")).lower()
+
+    user_allergens = {
+        str(item).strip().lower()
+        for item in (allergens or [])
     }
 
-    if allergens.intersection(dish_allergens):
+    dish_allergens = {
+        str(item).strip().lower()
+        for item in (dish.get("allergens") or [])
+    }
+
+    if user_allergens.intersection(dish_allergens):
         return False
+
+    diet = str(diet or "veg").lower()
 
     if diet == "veg":
         return veg_type == "veg"
@@ -60,9 +74,7 @@ def is_dish_allowed(dish, diet, allergens):
 
 def calculate_delivery_eta(prep_minutes, distance_km):
     """Estimate preparation plus travel time."""
-
     travel_minutes = (distance_km / 20) * 60
-
     return round(prep_minutes + travel_minutes)
 
 
@@ -90,7 +102,10 @@ def search_restaurants(filters, user):
     if filters.min_rating is not None:
         query["rating"] = {"$gte": filters.min_rating}
 
-    if filters.min_price_band is not None or filters.max_price_band is not None:
+    if (
+        filters.min_price_band is not None
+        or filters.max_price_band is not None
+    ):
         query["price_band"] = {}
 
         if filters.min_price_band is not None:

@@ -9,7 +9,9 @@ from app.services.cart_service import calculate_cart
 from app.services.restaurant_service import (
     calculate_distance,
     calculate_delivery_eta,
-    is_dish_allowed
+    is_dish_allowed,
+    is_dish_available
+    
 )
 
 carts = db["carts"]
@@ -87,6 +89,12 @@ def validate_cart(user):
         item["price"] = float(dish["price"])
         item["name"] = dish["name"]
 
+    if not is_dish_available(dish):
+        raise HTTPException(
+            400,
+            f"{dish['name']} is currently unavailable"
+        )
+
     carts.update_one(
         {"user_id": user["id"]},
         {"$set": {"items": cart["items"]}}
@@ -98,6 +106,16 @@ def validate_cart(user):
 def preview_order(user, delivery_lat=None, delivery_lng=None):
     cart, restaurant = validate_cart(user)
     totals = calculate_cart(user["id"])
+
+    budget = user.get("budget")
+
+    if budget is not None and totals["total"] > float(budget):
+        raise HTTPException(
+            400,
+            f"Your order total ₹{totals['total']:.2f} exceeds your budget of ₹{float(budget):.2f}."
+        )
+
+    requires_additional_confirmation = totals["total"] > 2000
 
     distance = None
     eta = None
@@ -153,11 +171,12 @@ def preview_order(user, delivery_lat=None, delivery_lng=None):
         "total": totals["total"],
         "distance_km": confirmation["distance_km"],
         "eta_minutes": eta,
-        "message": "Review your order and confirm before placing it."
+        "message": "Review your order and confirm before placing it.",
+        "requires_additional_confirmation": requires_additional_confirmation,
     }
 
 
-def place_order(user, confirmation_id):
+def place_order(user, confirmation_id, high_value_confirmed=False):
     confirmation = confirmations.find_one({
         "confirmation_id": confirmation_id,
         "user_id": user["id"]
@@ -181,6 +200,13 @@ def place_order(user, confirmation_id):
             "Order confirmation has expired. Preview your order again."
         )
 
+    if confirmation.get("requires_additional_confirmation", False):
+        if high_value_confirmed is not True:
+            raise HTTPException(
+                400,
+                "This order exceeds ₹2,000. A second confirmation is required."
+            )
+
     # Validate current cart and restaurant again.
     cart, restaurant = validate_cart(user)
 
@@ -190,8 +216,36 @@ def place_order(user, confirmation_id):
             "Your cart changed after preview. Please preview again."
         )
 
+    current_totals = calculate_cart(user["id"])
+    budget = user.get("budget")
+
+    if budget is not None and current_totals["total"] > float(budget):
+        raise HTTPException(
+            400,
+            f"Order total ₹{current_totals['total']:.2f} exceeds your current budget of ₹{float(budget):.2f}."
+        )
+
+    if current_totals["total"] != confirmation["totals"]["total"]:
+        raise HTTPException(
+            409,
+            "Order total changed after preview. Please preview again."
+        )
+
     order_id = "ORD-" + uuid4().hex[:10].upper()
     now = datetime.now(timezone.utc)
+
+    requires_high_value_confirmation = (
+        confirmation["totals"]["total"] > 2000
+    )
+
+    if (
+        requires_high_value_confirmation
+        and high_value_confirmed is not True
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="This order exceeds ₹2,000. A second confirmation is required."
+        )
 
     reserved_confirmation = confirmations.find_one_and_update(
         {
@@ -236,13 +290,27 @@ def place_order(user, confirmation_id):
         "cancel_reason": None
     }
 
-    orders.insert_one(order)
+    try:
+        orders.insert_one(order)
 
+        carts.update_one(
+            {"user_id": user["id"]},
+            {"$set": {"items": []}}
+        )
 
-    carts.update_one(
-        {"user_id": user["id"]},
-        {"$set": {"items": []}}
-    )
+    except Exception:
+        confirmations.update_one(
+            {
+                "confirmation_id": confirmation_id,
+                "user_id": user["id"],
+                "used": True
+            },
+            {
+                "$set": {"used": False},
+                "$unset": {"used_at": ""}
+            }
+        )
+        raise
 
     return {
         "message": "Order placed successfully",

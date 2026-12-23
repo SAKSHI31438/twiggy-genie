@@ -73,6 +73,7 @@ class PreviewOrderOutput(BaseModel):
     distance_km: float | None = None
     eta_minutes: int | None = None
     message: str
+    requires_additional_confirmation: bool = False
 
 
 class PlaceOrderOutput(BaseModel):

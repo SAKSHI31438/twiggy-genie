@@ -8,6 +8,9 @@ from fastapi import (
     Request
 )
 from fastapi.responses import StreamingResponse
+from fastapi import Depends, HTTPException
+from app.schemas.agent import ConfirmOrderRequest
+from app.agent.mcp_client import call_mcp_tool
 
 from app.auth.dependencies import get_current_user
 
@@ -160,41 +163,23 @@ def stream_chat_with_genie(
 @router.post("/confirm-order")
 def confirm_order(
     payload: ConfirmOrderRequest,
-    request: Request,
-    user: dict = Depends(get_current_user)
+    user=Depends(get_current_user)
 ):
-
     if payload.confirmed is not True:
         raise HTTPException(
             status_code=400,
             detail="Explicit order confirmation is required"
         )
 
-    token = get_bearer_token(request)
+    access_token = get_bearer_token()
 
-    try:
-        result = call_mcp_tool(
-            token,
-            "place_order",
-            {
-                "confirmation_id": payload.confirmation_id
-            }
-        )
-
-        # Return parsed JSON when MCP returns JSON text.
-        if isinstance(result, str):
-            try:
-                result = json.loads(result)
-            except (ValueError, TypeError):
-                pass
-
-        return {
-            "message": "Order confirmation processed",
-            "result": result
+    result = call_mcp_tool(
+        access_token,
+        "place_order",
+        {
+            "confirmation_id": payload.confirmation_id,
+            "high_value_confirmed": payload.high_value_confirmed
         }
+    )
 
-    except Exception as error:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unable to place order: {str(error)}"
-        )
+    return result
