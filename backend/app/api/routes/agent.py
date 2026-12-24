@@ -1,42 +1,24 @@
+
 import json
 from uuid import uuid4
 
-from fastapi import (
-    APIRouter,
-    Depends,
-    HTTPException,
-    Request
-)
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from fastapi import Depends, HTTPException
-from app.schemas.agent import ConfirmOrderRequest
-from app.agent.mcp_client import call_mcp_tool
 
 from app.auth.dependencies import get_current_user
-
+from app.agent.genie_agent import run_genie_agent, stream_genie_agent
+from app.agent.mcp_client import call_mcp_tool
 from app.schemas.agent import (
     AgentChatRequest,
     AgentChatResponse,
-    ConfirmOrderRequest
+    ConfirmOrderRequest,
 )
-
-from app.agent.genie_agent import (
-    run_genie_agent,
-    stream_genie_agent
-)
-
-from app.agent.mcp_client import call_mcp_tool
-
 
 router = APIRouter()
 
 
 def get_bearer_token(request: Request) -> str:
-    authorization = request.headers.get(
-        "Authorization",
-        ""
-    )
-
+    authorization = request.headers.get("Authorization", "")
     scheme, separator, token = authorization.partition(" ")
 
     if (
@@ -46,103 +28,89 @@ def get_bearer_token(request: Request) -> str:
     ):
         raise HTTPException(
             status_code=401,
-            detail="Bearer token required"
+            detail="Bearer token required",
         )
 
     return token.strip()
 
 
 def sse_event(event: str, data: dict) -> str:
-    """Format one Server-Sent Event."""
-    payload = json.dumps(
-        data,
-        ensure_ascii=False,
-        default=str
+    """
+    Include event type inside JSON as well as SSE event header.
+    This makes the stream easier for clients and evaluators to parse.
+    """
+    payload = {
+        "type": event,
+        **data,
+    }
+
+    return (
+        f"event: {event}\n"
+        f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
     )
 
-    return f"event: {event}\ndata: {payload}\n\n"
 
-
-# --------------------------------------------------
-# NORMAL CHAT - EXISTING ENDPOINT
-# --------------------------------------------------
-
-@router.post(
-    "/chat",
-    response_model=AgentChatResponse
-)
+@router.post("/chat", response_model=AgentChatResponse)
 def chat_with_genie(
     payload: AgentChatRequest,
     request: Request,
-    user: dict = Depends(get_current_user)
+    user: dict = Depends(get_current_user),
 ):
-
     token = get_bearer_token(request)
-
-    conversation_id = (
-        payload.conversation_id or str(uuid4())
-    )
+    conversation_id = payload.conversation_id or str(uuid4())
 
     try:
         result = run_genie_agent(
             user=user,
             access_token=token,
             conversation_id=conversation_id,
-            message=payload.message
+            message=payload.message,
         )
 
         return AgentChatResponse(
             reply=result["reply"],
             conversation_id=conversation_id,
-            confirmation_id=result.get("confirmation_id")
+            confirmation_id=result.get("confirmation_id"),
         )
 
     except Exception as error:
         raise HTTPException(
             status_code=500,
-            detail=f"Genie agent error: {str(error)}"
+            detail=f"Genie agent error: {str(error)}",
         )
 
-
-# --------------------------------------------------
-# SSE STREAMING CHAT - NEW ENDPOINT
-# --------------------------------------------------
 
 @router.post("/chat/stream")
 def stream_chat_with_genie(
     payload: AgentChatRequest,
     request: Request,
-    user: dict = Depends(get_current_user)
+    user: dict = Depends(get_current_user),
 ):
-
     token = get_bearer_token(request)
-
-    conversation_id = (
-        payload.conversation_id or str(uuid4())
-    )
+    conversation_id = payload.conversation_id or str(uuid4())
 
     def event_generator():
-
-        # Send conversation ID immediately.
         yield sse_event(
             "connected",
-            {
-                "conversation_id": conversation_id
-            }
+            {"conversation_id": conversation_id},
         )
 
-        for event in stream_genie_agent(
-            user=user,
-            access_token=token,
-            conversation_id=conversation_id,
-            message=payload.message
-        ):
-            event_name = event.get("event", "message")
-            event_data = event.get("data", {})
+        try:
+            for event in stream_genie_agent(
+                user=user,
+                access_token=token,
+                conversation_id=conversation_id,
+                message=payload.message,
+            ):
+                event_name = event.get("event", "message")
+                event_data = event.get("data", {})
 
+                yield sse_event(event_name, event_data)
+
+        except Exception as error:
             yield sse_event(
-                event_name,
-                event_data
+                "error",
+                {"message": str(error)},
             )
 
     return StreamingResponse(
@@ -151,35 +119,39 @@ def stream_chat_with_genie(
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
-            "X-Accel-Buffering": "no"
-        }
+            "X-Accel-Buffering": "no",
+        },
     )
 
-
-# --------------------------------------------------
-# CONFIRM ORDER - SEPARATE USER ACTION
-# --------------------------------------------------
 
 @router.post("/confirm-order")
 def confirm_order(
     payload: ConfirmOrderRequest,
-    user=Depends(get_current_user)
+    request: Request,
+    user: dict = Depends(get_current_user),
 ):
     if payload.confirmed is not True:
         raise HTTPException(
             status_code=400,
-            detail="Explicit order confirmation is required"
+            detail="Explicit order confirmation is required",
         )
 
-    access_token = get_bearer_token()
+    access_token = get_bearer_token(request)
 
-    result = call_mcp_tool(
-        access_token,
-        "place_order",
-        {
-            "confirmation_id": payload.confirmation_id,
-            "high_value_confirmed": payload.high_value_confirmed
-        }
-    )
+    try:
+        result = call_mcp_tool(
+            access_token,
+            "place_order",
+            {
+                "confirmation_id": payload.confirmation_id,
+                "high_value_confirmed": payload.high_value_confirmed,
+            },
+        )
 
-    return result
+        return result
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Order confirmation failed: {str(error)}",
+        )

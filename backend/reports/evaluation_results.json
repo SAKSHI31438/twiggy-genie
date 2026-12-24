@@ -1,0 +1,33 @@
+{
+    "generated_at": "2026-12-24T07:04:32.376063+00:00",
+    "metrics": {
+        "total_intents": 1,
+        "evaluated_intents": 0,
+        "infrastructure_errors": 1,
+        "not_evaluated_intents": 1,
+        "successful_tasks": 0,
+        "failed_tasks": 0,
+        "task_success_rate": null,
+        "constraint_violations": 0,
+        "average_tool_calls": null,
+        "average_latency_seconds": null,
+        "api_cost_estimate": null
+    },
+    "results": [
+        {
+            "intent_id": 1,
+            "message": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+            "success": false,
+            "infrastructure_error": true,
+            "tool_calls": 0,
+            "latency_seconds": 2.608,
+            "violations": [],
+            "error": "Error code: 429 - {'error': {'message': 'Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01kpkaad5zffxbzb69kjp94z55` service tier `on_demand` on requests per day (RPD): Limit 100, Used 100, Requested 1. Please try again in 14m24s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'requests', 'code': 'rate_limit_exceeded'}}",
+            "assistant_reply": "",
+            "confirmation_id": null,
+            "requires_additional_confirmation": false
+        }
+    ],
+    "api_cost_estimate": null,
+    "api_cost_note": "Not available unless actual model token usage and applicable pricing are captured."
+}

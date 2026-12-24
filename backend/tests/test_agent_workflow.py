@@ -19,6 +19,7 @@ def test_agent_has_required_mcp_tools():
         "search_restaurants",
         "get_menu",
         "add_to_cart",
+        "remove_from_cart",
         "view_cart",
         "preview_order",
         "track_order",

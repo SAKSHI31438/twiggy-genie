@@ -1,18 +1,33 @@
-from app.core.config import GROQ_API_KEY, GROQ_MODEL
+import os
 
-from importlib import import_module
+import pytest
+from langchain_groq import ChatGroq
 
-ChatGroq = import_module("langchain_groq").ChatGroq
 
-
-model = ChatGroq(
-    model=GROQ_MODEL,
-    api_key=GROQ_API_KEY,
-    temperature=0.2
+@pytest.mark.skipif(
+    not os.getenv("RUN_GROQ_LIVE_TEST"),
+    reason="Live Groq API test is disabled by default",
 )
+def test_groq_connection():
 
-response = model.invoke(
-    "Hello! Explain what an MCP server does in two sentences."
-)
+    api_key = os.getenv("GROQ_API_KEY")
+    model_name = os.getenv(
+        "GROQ_MODEL",
+        "openai/gpt-oss-120b",
+    )
 
-print(response.content)
+    if not api_key:
+        pytest.skip("GROQ_API_KEY is not configured")
+
+    model = ChatGroq(
+        model=model_name,
+        api_key=api_key,
+        temperature=0,
+        max_retries=0,
+    )
+
+    response = model.invoke(
+        "Reply with exactly: Groq connection successful"
+    )
+
+    assert response.content

@@ -1,44 +1,41 @@
-
 from typing import Literal
-
-from fastapi import HTTPException
 
 from app.database.connection import db
 from app.schemas.commerce import RestaurantSearchFilters
 
 from app.services.restaurant_service import (
-   search_restaurants as service_search_restaurants,
+    search_restaurants as service_search_restaurants,
     calculate_distance,
     calculate_delivery_eta,
-    is_dish_allowed
+    is_dish_allowed,
 )
 
 from app.services.cart_service import (
     add_item,
-    calculate_cart
+    remove_item,
+    calculate_cart,
 )
 
 from app.services.order_service import (
     preview_order as service_preview_order,
     place_order as service_place_order,
     track_order as service_track_order,
-    cancel_order as service_cancel_order
+    cancel_order as service_cancel_order,
 )
 
 from app.mcp_server.context import get_mcp_user
+
 from app.mcp_server.schemas import (
     RestaurantSearchOutput,
     RestaurantItem,
     MenuOutput,
     DishItem,
     CartOutput,
-    CartItemOutput,
     PreviewOrderOutput,
     PlaceOrderOutput,
     TrackOrderOutput,
-    CancelOrderOutput
+    CancelOrderOutput,
 )
-
 
 
 restaurants_collection = db["restaurants"]
@@ -46,10 +43,6 @@ dishes_collection = db["dishes"]
 
 
 def register_tools(mcp):
-
-    # --------------------------------------------------
-    # TOOL 1: SEARCH RESTAURANTS
-    # --------------------------------------------------
 
     @mcp.tool()
     def search_restaurants(
@@ -63,9 +56,9 @@ def register_tools(mcp):
         min_price_band: int | None = None,
         max_price_band: int | None = None,
         user_lat: float | None = None,
-        user_lng: float | None = None
+        user_lng: float | None = None,
     ) -> RestaurantSearchOutput:
-        """Search open restaurants using location, cuisine, dietary, price and rating filters."""
+        """Search open restaurants that have dishes compatible with the user."""
 
         user = get_mcp_user()
 
@@ -73,6 +66,8 @@ def register_tools(mcp):
             raise ValueError(
                 "Provide both user_lat and user_lng together"
             )
+
+        city = city or user.get("city")
 
         filters = RestaurantSearchFilters(
             city=city,
@@ -83,15 +78,17 @@ def register_tools(mcp):
             min_price=min_price,
             max_price=max_price,
             min_price_band=min_price_band,
-            max_price_band=max_price_band
+            max_price_band=max_price_band,
         )
 
-        restaurants = service_search_restaurants(filters, user)
+        restaurants = service_search_restaurants(
+            filters,
+            user,
+        )
 
         output = []
 
         for restaurant in restaurants:
-
             distance = None
             eta = None
 
@@ -100,34 +97,38 @@ def register_tools(mcp):
                     user_lat,
                     user_lng,
                     restaurant["lat"],
-                    restaurant["lng"]
+                    restaurant["lng"],
                 )
 
                 compatible_dishes = list(
                     dishes_collection.find(
                         {"restaurant_id": restaurant["id"]},
-                        {"_id": 0}
+                        {"_id": 0},
                     )
                 )
 
                 compatible_dishes = [
-                    dish for dish in compatible_dishes
+                    dish
+                    for dish in compatible_dishes
                     if is_dish_allowed(
                         dish,
                         user.get("diet", "veg"),
-                        user.get("allergens", [])
+                        user.get("allergens", []),
                     )
                 ]
 
                 prep_time = min(
                     (
-                        dish["prep_minutes"]
+                        dish.get("prep_minutes", 20)
                         for dish in compatible_dishes
                     ),
-                    default=20
+                    default=20,
                 )
 
-                eta = calculate_delivery_eta(prep_time, distance)
+                eta = calculate_delivery_eta(
+                    prep_time,
+                    distance,
+                )
 
             output.append(
                 RestaurantItem(
@@ -138,51 +139,63 @@ def register_tools(mcp):
                     rating=restaurant["rating"],
                     price_band=restaurant["price_band"],
                     available_dish_count=restaurant["available_dish_count"],
-                    distance_km=round(distance, 2) if distance is not None else None,
-                    delivery_eta_minutes=eta
+                    distance_km=(
+                        round(distance, 2)
+                        if distance is not None
+                        else None
+                    ),
+                    delivery_eta_minutes=eta,
                 )
             )
 
         return RestaurantSearchOutput(
             total=len(output),
-            restaurants=output
+            restaurants=output,
         )
-
-    # --------------------------------------------------
-    # TOOL 2: GET MENU
-    # --------------------------------------------------
 
     @mcp.tool()
     def get_menu(
-        restaurant_id: str
+        restaurant_id: str,
+        max_dish_price: float | None = None,
     ) -> MenuOutput:
-        """Fetch a restaurant's menu filtered by the authenticated user's diet and allergens."""
+        """Return only available dishes compatible with the user's restrictions."""
 
         user = get_mcp_user()
 
         restaurant = restaurants_collection.find_one(
             {"id": restaurant_id},
-            {"_id": 0}
+            {"_id": 0},
         )
 
         if not restaurant:
             raise ValueError("Restaurant not found")
 
+        if not restaurant.get("is_open", False):
+            raise ValueError("Restaurant is currently closed")
+
         dishes = list(
             dishes_collection.find(
                 {"restaurant_id": restaurant_id},
-                {"_id": 0}
+                {"_id": 0},
             )
         )
 
         allowed = [
-            dish for dish in dishes
+            dish
+            for dish in dishes
             if is_dish_allowed(
                 dish,
                 user.get("diet", "veg"),
-                user.get("allergens", [])
+                user.get("allergens", []),
             )
         ]
+
+        if max_dish_price is not None:
+            allowed = [
+                dish
+                for dish in allowed
+                if float(dish.get("price", 0)) <= max_dish_price
+            ]
 
         return MenuOutput(
             restaurant_id=restaurant_id,
@@ -195,49 +208,54 @@ def register_tools(mcp):
                     id=dish["id"],
                     restaurant_id=dish["restaurant_id"],
                     name=dish["name"],
-                    veg_type=dish["veg_type"],
-                    jain_friendly=dish["jain_friendly"],
-                    spice_level=dish["spice_level"],
-                    allergens=dish["allergens"],
-                    price=float(dish["price"]),
-                    prep_minutes=dish["prep_minutes"],
-                    rating=dish["rating"]
+                    veg_type=dish.get("veg_type", ""),
+                    jain_friendly=bool(dish.get("jain_friendly", False)),
+                    spice_level=dish.get("spice_level", 0),
+                    allergens=dish.get("allergens", []),
+                    price=float(dish.get("price", 0)),
+                    prep_minutes=dish.get("prep_minutes", 20),
+                    rating=dish.get("rating", 0),
                 )
                 for dish in allowed
-            ]
+            ],
         )
-
-    # --------------------------------------------------
-    # TOOL 3: ADD TO CART
-    # --------------------------------------------------
 
     @mcp.tool()
     def add_to_cart(
         dish_id: str,
-        quantity: int = 1
+        quantity: int = 1,
     ) -> CartOutput:
         """Add a compatible dish to the authenticated user's cart."""
-
-        if quantity < 1 or quantity > 20:
-            raise ValueError("Quantity must be between 1 and 20")
 
         user = get_mcp_user()
 
         result = add_item(
             user,
             dish_id,
-            quantity
+            quantity,
         )
 
         return CartOutput.model_validate(result)
 
-    # --------------------------------------------------
-    # TOOL 4: VIEW CART
-    # --------------------------------------------------
+    @mcp.tool()
+    def remove_from_cart(
+        dish_id: str,
+    ) -> CartOutput:
+        """Remove a dish from the authenticated user's cart."""
+
+        user = get_mcp_user()
+
+        # remove_item expects the user's ID, not the full user dictionary.
+        result = remove_item(
+            user["id"],
+            dish_id,
+        )
+
+        return CartOutput.model_validate(result)
 
     @mcp.tool()
     def view_cart() -> CartOutput:
-        """View the authenticated user's cart and server-calculated totals."""
+        """View the authenticated user's cart and calculated totals."""
 
         user = get_mcp_user()
 
@@ -245,16 +263,12 @@ def register_tools(mcp):
 
         return CartOutput.model_validate(result)
 
-    # --------------------------------------------------
-    # TOOL 5: PREVIEW ORDER
-    # --------------------------------------------------
-
     @mcp.tool()
     def preview_order(
         delivery_lat: float | None = None,
-        delivery_lng: float | None = None
+        delivery_lng: float | None = None,
     ) -> PreviewOrderOutput:
-        """Preview the current cart and generate a unique user-bound confirmation ID that expires after ten minutes."""
+        """Preview the cart and generate a user-bound confirmation ID."""
 
         user = get_mcp_user()
 
@@ -266,57 +280,50 @@ def register_tools(mcp):
         result = service_preview_order(
             user,
             delivery_lat,
-            delivery_lng
+            delivery_lng,
         )
 
         return PreviewOrderOutput.model_validate(result)
 
-    # --------------------------------------------------
-    # TOOL 6: PLACE ORDER
-    # --------------------------------------------------
-
     @mcp.tool()
     def place_order(
         confirmation_id: str,
-        high_value_confirmed: bool = False
-    ):
-        """Place an order using a valid, user-owned confirmation ID."""
+        high_value_confirmed: bool = False,
+    ) -> PlaceOrderOutput:
+        """
+        Place an order using a valid confirmation ID.
+        The backend independently enforces high-value confirmation.
+        """
 
         user = get_mcp_user()
 
-        return order_service.place_order(
+        result = service_place_order(
             user,
             confirmation_id,
-            high_value_confirmed=high_value_confirmed
+            high_value_confirmed=high_value_confirmed,
         )
 
-    # --------------------------------------------------
-    # TOOL 7: TRACK ORDER
-    # --------------------------------------------------
+        return PlaceOrderOutput.model_validate(result)
 
     @mcp.tool()
     def track_order(
-        order_id: str
+        order_id: str,
     ) -> TrackOrderOutput:
-        """Track the status and status history of the authenticated user's order."""
+        """Track an order belonging to the authenticated user."""
 
         user = get_mcp_user()
 
         result = service_track_order(
             user["id"],
-            order_id
+            order_id,
         )
 
         return TrackOrderOutput.model_validate(result)
 
-    # --------------------------------------------------
-    # TOOL 8: CANCEL ORDER
-    # --------------------------------------------------
-
     @mcp.tool()
     def cancel_order(
         order_id: str,
-        reason: str = "Customer requested cancellation"
+        reason: str = "Customer requested cancellation",
     ) -> CancelOrderOutput:
         """Cancel an eligible order belonging to the authenticated user."""
 
@@ -325,7 +332,7 @@ def register_tools(mcp):
         result = service_cancel_order(
             user["id"],
             order_id,
-            reason
+            reason,
         )
 
         return CancelOrderOutput.model_validate(result)
