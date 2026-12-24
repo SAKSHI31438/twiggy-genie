@@ -456,7 +456,7 @@ export default function Chat({ onCartUpdate, onTrackOrder }) {
           type="text"
           value={input}
           onChange={(event) => setInput(event.target.value)}
-          placeholder="Ask Genie what you want to eat..."
+          placeholder="Ask Genie in English or Hinglish..."
           disabled={sending}
         />
 

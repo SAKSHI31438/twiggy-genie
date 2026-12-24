@@ -23,7 +23,11 @@ def test_agent_has_required_mcp_tools():
         "view_cart",
         "preview_order",
         "track_order",
-        "cancel_order"
+        "cancel_order",
+        "get_order_history",
+        "get_my_favorites",
+        "remember_favorite_dish",
+        "find_my_usual_order"
     }
 
     assert tool_names == expected_tools

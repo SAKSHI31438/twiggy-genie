@@ -6,12 +6,20 @@ from langchain.agents import create_agent
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langchain_groq import ChatGroq
+from app.services.preference_memory import (
+    ensure_preference_indexes,
+    get_recent_orders,
+    get_favorite_dishes,
+    get_usual_order,
+    save_favorite_dish,
+)
 
 from app.core.config import GROQ_API_KEY, GROQ_MODEL
 from app.agent.mcp_client import call_mcp_tool
 
 
 checkpointer = InMemorySaver()
+ensure_preference_indexes()
 
 
 # Keep the system prompt concise to reduce input-token usage.
@@ -153,6 +161,69 @@ FOOD SEARCH AND CLARIFICATION RULES:
 9. When an order is feasible, add the selected items to the cart,
    view the cart and create an order preview. Show the confirmation ID.
    Never place an order without explicit user confirmation.
+
+PREFERENCE MEMORY:
+
+1. You have access to the user's previous orders and saved favourite dishes.
+
+2. If the user asks "your usual", "my usual", "mera usual",
+   "pehle wala order", or similar, retrieve their previous orders.
+
+3. If a restaurant is mentioned, retrieve the user's previous orders
+   from that restaurant.
+
+4. Never claim that a user ordered something previously unless the
+   memory tool confirms it.
+
+5. When the user explicitly asks to save, remember, or favourite a dish,
+   use the save_favorite_dish tool.
+
+6. Never automatically save a dish as favourite just because the user
+   ordered it.
+
+7. If there is no previous order, tell the user honestly and offer
+   to search the restaurant menu.
+
+8. Previous orders are preferences, not permission to place a new order.
+   Always follow the normal cart, preview and explicit confirmation flow.
+
+HINGLISH AND LANGUAGE SUPPORT:
+
+1. Understand English, Hindi, and Hinglish written in Roman script.
+
+2. Examples:
+   - "Mujhe spicy veg food chahiye"
+   - "300 ke andar kuch order karo"
+   - "Mera usual Meghana's se mangwa do"
+   - "2 log ke liye biryani suggest karo"
+   - "Mujhe mera favourite paneer dish chahiye"
+
+3. Understand common Hindi words:
+   - chahiye = want
+   - mangwa do = order
+   - batao = tell me
+   - pasand = like
+   - pehle wala = previous one
+   - ke andar = within
+   - tak = up to
+   - kam = less
+   - zyada = more
+   - bina = without
+   - teekha = spicy
+   - sasta = cheaper
+
+4. Respond in the language style used by the user.
+   If the user writes in Hinglish, reply in natural Roman Hinglish.
+   If the user writes in English, reply in English.
+
+5. Preserve original restaurant and dish names.
+   Do not translate dish names into invented names.
+
+6. Extract quantities, budgets, dietary preferences, allergens,
+   restaurant names and food choices accurately.
+
+7. Hinglish support must never weaken diet, allergen, budget,
+   availability or order-confirmation rules.
 """
 
 SYSTEM_PROMPT = SYSTEM_PROMPT + "\n\n" + FOOD_RECOMMENDATION_RULES
@@ -572,8 +643,11 @@ def _get_effective_budget(user: dict, tool_context: dict) -> float:
 
     patterns = [
         r"(?:under|below|within|less than)\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d+)?)",
+        r"(?:ke andar|tak|se kam|kam se kam nahi)\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d+)?)",
         r"(?:budget)\s*(?:of|is|:)?\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d+)?)",
         r"(?:₹|rs\.?|inr)\s*(\d+(?:\.\d+)?)",
+        r"(\d+(?:\.\d+)?)\s*(?:rupees|rs|rupaye|rupay)\s*(?:ke andar|tak|se kam)?",
+        r"(\d+(?:\.\d+)?)\s*(?:ke andar|tak|se kam)",
     ]
 
     message_budget = None
@@ -818,6 +892,58 @@ def build_mcp_tools(
                 "reason": reason,
             },
         )
+    
+    def get_order_history(
+        restaurant_name: str | None = None,
+        limit: int = 5,
+    ) -> str:
+        """Retrieve the authenticated user's previous food orders."""
+
+        result = get_recent_orders(
+            user_id=user["id"],
+            restaurant_name=restaurant_name,
+            limit=limit,
+        )
+
+        return _json_text(result)
+
+    def get_my_favorites() -> str:
+        """Retrieve the authenticated user's saved favourite dishes."""
+
+        result = get_favorite_dishes(
+            user_id=user["id"],
+        )
+
+        return _json_text(result)
+
+    def remember_favorite_dish(
+        dish_id: str,
+        dish_name: str,
+        restaurant_name: str,
+    ) -> str:
+        """Save a dish as favourite when the user explicitly requests it."""
+
+        result = save_favorite_dish(
+            user_id=user["id"],
+            dish_id=dish_id,
+            dish_name=dish_name,
+            restaurant_name=restaurant_name,
+        )
+
+        return _json_text(result)
+
+    def find_my_usual_order(
+        restaurant_name: str,
+    ) -> str:
+        """Find the user's most recent previous order from a restaurant."""
+
+        result = get_usual_order(
+            user_id=user["id"],
+            restaurant_name=restaurant_name,
+        )
+
+        return _json_text(result)
+
 
     # place_order is intentionally NOT exposed to the AI agent.
     functions = [
@@ -829,6 +955,12 @@ def build_mcp_tools(
         preview_order,
         track_order,
         cancel_order,
+
+        # Preference memory tools
+        get_order_history,
+        get_my_favorites,
+        remember_favorite_dish,
+        find_my_usual_order,
     ]
 
     return [
