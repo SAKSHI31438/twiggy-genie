@@ -1,7 +1,8 @@
-# Environment variables
+# Environment files and secrets
 .env
 .env.*
 !.env.example
+!.env.*.example
 
 # Python
 __pycache__/
@@ -9,45 +10,31 @@ __pycache__/
 venv/
 .venv/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 
-# Node
+# Node / Vite
 node_modules/
 dist/
+.vite/
 npm-debug.log*
 
-# IDE
+# IDE and OS
 .vscode/
 .idea/
-
-# OS
 .DS_Store
 Thumbs.db
 
-# Logs
+# Logs and temporary files
 *.log
-
-# Temporary files
 *.tmp
 
-# Secrets and credentials
+# Credentials
 secrets/
 credentials.json
 
-# Raw dataset files
+# Local challenge dataset (obtain from official challenge materials)
 data/raw/
-.env
-.env.*
-!.env.example
-
-# Environment variables
-.env
-.env.*
-!.env.example
-
-# Dependencies
-node_modules/
-
-# Build output
-dist/
+backend/data/raw/

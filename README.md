@@ -1,361 +1,270 @@
 # Twiggy Genie 🍔
 
-**An AI-powered food ordering assistant that lets users discover restaurants, explore menus, manage carts, and track orders through natural language conversations and MCP tools.**
+AI-powered food ordering assistant built with React, FastAPI, MongoDB, LangChain/LangGraph, Groq and the Model Context Protocol (MCP).
 
-Twiggy Genie combines an AI agent, a food commerce backend, and the Model Context Protocol (MCP) to create an intelligent food-ordering experience.
+Twiggy Genie lets authenticated users discover restaurants, explore menus, manage carts, preview and confirm simulated orders, and chat with an AI assistant using English or Hinglish.
 
-## ✨ Features
+> **Project status:** Backend automated tests and frontend production build have passed locally. G2 preference memory and Hinglish behavior still require final manual verification. The full M6 end-to-end evaluation is partial because some runs encountered external Groq API quota/rate-limit errors. Do not interpret partial evaluation results as a completed benchmark.
 
-### AI-Powered Food Assistant
+## Features
 
-- Natural language food search and recommendations.
-- Restaurant and menu discovery based on user preferences.
-- Context-aware conversations using LangChain and LangGraph.
-- Tool calling through an MCP server.
-- Streaming responses with Server-Sent Events (SSE).
+### Food commerce
 
-### Personalized Food Recommendations
+- Restaurant discovery across six supported Indian cities.
+- Menu browsing using the official restaurant and dish IDs.
+- User-specific cart management.
+- Order preview with itemized totals and confirmation ID.
+- Explicit user confirmation before the application places an order.
+- Order history, status lookup and cancellation where eligible.
 
-- Dietary preferences: Vegetarian, Non-Vegetarian, Jain, and Eggetarian.
-- Allergen-aware food filtering.
-- City-based restaurant discovery.
-- Budget-aware recommendations.
-- Delivery ETA estimation.
+### AI assistant
 
-### Food Ordering and Cart Management
+- Natural-language restaurant and dish discovery.
+- LangChain/LangGraph agent using Groq.
+- MCP client and authenticated Streamable HTTP MCP server.
+- Server-Sent Events (SSE) streaming with visible tool events.
+- Budget-aware, diet-aware and allergen-aware recommendations.
+- English and Hinglish prompt support.
 
-- Add dishes to cart.
-- Update item quantities.
-- Remove individual items or clear the cart.
-- Calculate subtotal, delivery fee, taxes, and total.
-- Generate order previews and confirmation IDs.
-- Explicit confirmation before placing orders.
-- Order history, tracking, and cancellation.
+### Preference memory
 
-### Authentication and User Profiles
+- Retrieve the authenticated user's previous orders.
+- Save and retrieve favourite dishes.
+- Retrieve the latest previous order from a named restaurant (for example, “Mera usual Meghana's se batao”).
+- Preference records are scoped to the authenticated user.
 
-- User registration and login.
-- JWT-based authentication.
-- Password hashing using Argon2.
-- User-specific carts and orders.
-- Manage profile, addresses, dietary preferences, allergens, and budget.
+### Safety
 
-### MCP Integration
+- JWT authentication and Argon2 password hashing.
+- User-scoped carts, orders, confirmations and preferences.
+- Server-side diet, allergen, price, availability and closed-restaurant validation.
+- Confirmation ID ownership and expiry checks.
+- High-value order confirmation.
+- Restaurant descriptions and menu text are treated as untrusted data, not instructions.
 
-- MCP server using the official Python SDK.
-- Streamable HTTP transport.
-- Authenticated MCP endpoint.
-- AI agent accesses backend capabilities through MCP tools.
+## Architecture
 
-### Safety and Validation
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the component diagram, data model, request flows and design trade-offs.
 
-- Dietary and allergen validation.
-- Server-side cart and order validation.
-- Budget checks before order confirmation.
-- Confirmation ID validation and expiration.
-- Additional confirmation for high-value orders.
-- Protection against unauthorized access and prompt injection attempts.
+## Technology stack
 
-## 🏗️ Architecture
+| Layer            | Technology                               |
+| ---------------- | ---------------------------------------- |
+| Frontend         | React, Vite, JavaScript                  |
+| Backend          | Python 3.12, FastAPI                     |
+| Database         | MongoDB Atlas, PyMongo                   |
+| Authentication   | JWT, Argon2                              |
+| Agent            | LangChain, LangGraph                     |
+| LLM              | Groq API                                 |
+| Tool integration | Official Python MCP SDK, Streamable HTTP |
+| Streaming        | Server-Sent Events (SSE)                 |
+| Validation       | Pydantic                                 |
+| Tests            | Pytest                                   |
 
-```text
-                 React Frontend
-                       |
-                       v
-                FastAPI Backend
-                       |
-          +------------+------------+
-          |            |            |
-          v            v            v
-       Auth API    Commerce API   AI Agent
-          |            |            |
-          |            |            v
-          |            |       LangChain /
-          |            |       LangGraph
-          |            |            |
-          |            |            v
-          |            |        MCP Client
-          |            |            |
-          +------------+------------+
-                       |
-                       v
-                  MCP Server
-                       |
-                       v
-                  MongoDB Atlas
-```
-
-The React application communicates with the FastAPI backend. The AI agent uses an MCP client to access food-commerce capabilities exposed by the MCP server. MongoDB stores users, restaurants, dishes, carts, and orders.
-
-## 🛠️ Tech Stack
-
-| Layer          | Technologies                    |
-| -------------- | ------------------------------- |
-| Frontend       | React, Vite, JavaScript         |
-| Styling        | CSS                             |
-| Backend        | Python, FastAPI                 |
-| Database       | MongoDB Atlas, PyMongo          |
-| Authentication | JWT, Argon2                     |
-| AI Framework   | LangChain, LangGraph            |
-| LLM            | Groq API                        |
-| MCP            | Official Python MCP SDK         |
-| Communication  | REST APIs, Streamable HTTP, SSE |
-| Validation     | Pydantic                        |
-| Testing        | Pytest                          |
-
-## 📂 Project Structure
+## Repository structure
 
 ```text
 twiggy-genie/
-│
 ├── backend/
 │   ├── app/
 │   │   ├── agent/
-│   │   │   ├── genie_agent.py
-│   │   │   └── mcp_client.py
-│   │   │
-│   │   ├── api/
-│   │   │   └── routes/
-│   │   │
+│   │   ├── api/routes/
+│   │   ├── auth/
 │   │   ├── core/
-│   │   ├── models/
-│   │   ├── schemas/
-│   │   ├── services/
+│   │   ├── database/
 │   │   ├── mcp_server/
-│   │   └── main.py
-│   │
+│   │   ├── schemas/
+│   │   └── services/
 │   ├── evaluation/
-│   │   ├── run_evaluation.py
-│   │   ├── metrics.py
-│   │   └── report.py
-│   │
-│   ├── tests/
 │   ├── reports/
+│   ├── scripts/
+│   ├── tests/
 │   ├── requirements.txt
 │   └── .env.example
-│
 ├── frontend/
 │   ├── src/
-│   │   ├── api/
-│   │   ├── components/
-│   │   ├── context/
-│   │   ├── pages/
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│   │
 │   ├── package.json
 │   └── .env.example
-│
-├── data/
-│   └── raw/
-│
+├── .env.example
 ├── .gitignore
+├── ARCHITECTURE.md
 └── README.md
 ```
 
-## ⚙️ Prerequisites
+The original challenge dataset is expected under the repository-root `data/raw/` directory and is intentionally not committed if excluded by `.gitignore`. Obtain it from the official challenge materials. Preserve all official IDs.
 
-Install the following before running the application:
+## Local setup
+
+### Prerequisites
 
 - Python 3.12
 - Node.js and npm
-- MongoDB Atlas account
+- MongoDB Atlas database
 - Groq API key
-- Git
 
-## 🚀 Getting Started
-
-### 1. Clone the repository
+### 1. Clone
 
 ```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
+git clone https://github.com/SAKSHI31438/twiggy-genie.git
 cd twiggy-genie
 ```
 
-### 2. Backend setup
+### 2. Backend environment
 
-```bash
+```cmd
 cd backend
+copy .env.example .env
+```
 
+Edit `backend/.env` and provide:
+
+- `MONGODB_URI`
+- `DATABASE_NAME`
+- `JWT_SECRET_KEY`
+- `GROQ_API_KEY`
+- `GROQ_MODEL`
+- `MCP_SERVER_URL`
+- `CORS_ORIGINS`
+
+Never commit `.env`.
+
+### 3. Install and run backend
+
+Windows CMD:
+
+```cmd
 python -m venv venv
-```
-
-Activate the virtual environment:
-
-**Windows:**
-
-```bash
 venv\Scripts\activate
-```
-
-Install dependencies:
-
-```bash
 pip install -r requirements.txt
-```
-
-### 3. Configure environment variables
-
-Create a `.env` file inside the `backend` directory using `.env.example` as a reference.
-
-Configure:
-
-```env
-MONGODB_URI=your_mongodb_connection_string
-DATABASE_NAME=twiggy_genie
-
-JWT_SECRET_KEY=your_secret_key
-JWT_ALGORITHM=HS256
-
-GROQ_API_KEY=your_groq_api_key
-GROQ_MODEL=openai/gpt-oss-120b
-
-MCP_SERVER_URL=http://127.0.0.1:8000/mcp
-```
-
-Use your actual credentials locally. Never commit `.env` or expose API keys.
-
-### 4. Start the backend
-
-From the `backend` directory:
-
-```bash
 uvicorn app.main:app --reload
 ```
 
-Backend API:
+Backend:
 
-```text
-http://127.0.0.1:8000
+- API: `http://127.0.0.1:8000`
+- Swagger: `http://127.0.0.1:8000/docs`
+- Health: `http://127.0.0.1:8000/health`
+- MCP Streamable HTTP: `http://127.0.0.1:8000/mcp`
+
+### 4. Dataset import
+
+Place the official `restaurants.json` and `dishes.json` files in the repository-root `data/raw/` directory, as expected by `backend/scripts/import_dataset.py`. From the backend directory, run:
+
+```cmd
+python -m scripts.import_dataset
 ```
 
-Interactive API documentation:
+The importer validates records and verifies 120 restaurants and 3,000 dishes. Do not change official IDs. The production MongoDB database must be seeded before the public application is tested.
 
-```text
-http://127.0.0.1:8000/docs
-```
+### 5. Frontend environment and run
 
-### 5. Frontend setup
+Open a second terminal:
 
-Open another terminal:
-
-```bash
+```cmd
 cd frontend
+copy .env.example .env
 npm install
+npm run dev
 ```
 
-Create a `.env` file in the frontend directory:
+The frontend environment variable is:
 
 ```env
 VITE_API_BASE_URL=http://127.0.0.1:8000
 ```
 
-Start the frontend:
+Vite exposes `VITE_` variables to browser code. Never put API keys, database credentials or JWT signing secrets in frontend variables.
 
-```bash
-npm run dev
-```
+## Environment variables
 
-Open the local URL displayed by Vite.
+Use the component-specific templates:
 
-## 🔌 MCP Integration
+- `backend/.env.example` for backend secrets and service configuration.
+- `frontend/.env.example` for the public backend base URL used by the browser.
+- Root `.env.example` is informational only; the app does not load a root-level environment file.
 
-Twiggy Genie uses the Model Context Protocol to connect the AI agent with backend food-ordering capabilities.
+Do not commit actual `.env` files. Rotate any credential that was ever committed to Git history.
 
-**MCP endpoint:**
+## MCP integration
 
-```text
-http://127.0.0.1:8000/mcp
-```
+The MCP server uses Streamable HTTP at `/mcp`. The MCP server tool registrations are defined in `backend/app/mcp_server/tools.py`; preserve the exact tool names required by the challenge contract.
 
-**Transport:** Streamable HTTP
+The web agent has its own `build_mcp_tools` wrapper layer. It deliberately keeps order placement behind the application's explicit confirmation endpoint rather than letting the conversational agent place an order autonomously.
 
-The MCP server exposes food-commerce operations to the AI agent. The agent can discover restaurants, search menus, manage cart operations, calculate order totals, and retrieve order information through available tools.
+## Testing
 
-Order placement is handled through a separate explicit confirmation flow rather than allowing the AI agent to place orders autonomously.
+From `backend/`:
 
-## 📊 Evaluation and Reporting
-
-An automated evaluation framework is included to assess the AI agent using predefined food-ordering scenarios.
-
-It covers:
-
-- Dietary preference and allergen compliance.
-- Budget constraints.
-- Order confirmation behavior.
-- Prompt injection handling.
-- Tool-call count.
-- Response latency.
-- Automated JSON and Markdown reporting.
-
-Run the evaluation from the backend directory:
-
-```bash
-python -m evaluation.run_evaluation --limit 1
-```
-
-To run a larger evaluation:
-
-```bash
-python -m evaluation.run_evaluation --limit 25
-```
-
-Generated reports:
-
-```text
-backend/reports/
-├── evaluation_results.json
-└── evaluation_report.md
-```
-
-**Evaluation note:** The evaluation framework is implemented and partially tested. Full end-to-end benchmarking remains pending due to external LLM API rate limits. Infrastructure errors are tracked separately from agent task failures. API cost estimates are not reported without actual usage-cost data.
-
-## 🧪 Testing
-
-Run backend tests from the backend directory:
-
-```bash
+```cmd
+python -m compileall app evaluation
 pytest -q
 ```
 
-Run Python compilation checks:
+From `frontend/`:
 
-```bash
-python -m compileall app evaluation
-```
-
-Build the frontend:
-
-```bash
-cd frontend
+```cmd
 npm run build
 ```
 
-## 🔐 Security Considerations
+Latest locally reported backend result: **14 passed, 1 skipped**. Latest locally reported frontend production build: **passed**. Re-run both after applying deployment changes and before submission.
 
-- JWT-based authentication.
-- Password hashing.
-- User-specific resource access.
-- Server-side dietary and allergen validation.
-- Server-side price and availability validation.
-- Confirmation ID expiration and ownership checks.
-- Explicit confirmation before order placement.
-- Environment-based secrets management.
+## M6 evaluation
 
-## 🎯 Project Goals
+The challenge dataset includes 40 sample intents. The requirement supplied with the dataset is to run at least 25 intents end to end.
 
-Twiggy Genie demonstrates how conversational AI, tool calling, MCP, backend APIs, and database systems can work together to build a practical agentic AI application.
+Run from `backend/`:
 
-The project focuses on moving beyond simple chatbot responses toward an AI agent that can interact with real application capabilities while respecting user preferences, safety constraints, and explicit authorization.
+```cmd
+python -m evaluation.run_evaluation --limit 25
+```
 
-## 👩‍💻 Author
+The previous recorded run attempted 25 intents, with 15 completing evaluation (9 passed and 6 failed) and 10 infrastructure errors associated with external LLM API quota/rate limits. This is a **partial evaluation**, not a completed 25-intent end-to-end benchmark. Re-run after quota is available and publish the resulting report without changing or fabricating metrics.
 
-**Sakshi Vilas Kadam**
+## Demo login
 
-Generative AI Developer | AI/ML Engineer
+Create a dedicated demo account in the deployed application before submission, then replace this section with the real test credentials:
 
-- GitHub: https://github.com/SAKSHI31438
+- Demo URL: `[ADD DEPLOYED FRONTEND URL]`
+- Email: `[CREATE AND ADD DEMO EMAIL]`
+- Password: `[CREATE AND ADD DEMO PASSWORD]`
 
----
+Use a dedicated demo account with non-sensitive sample data. Do not publish personal credentials or production secrets.
 
-_Built as an AI-powered food-ordering application using MCP and Agentic AI._
+## AI usage log
+
+Document AI assistance accurately. Suggested disclosure (edit to reflect the work actually performed):
+
+- ChatGPT was used for architecture discussion, explaining unfamiliar code, debugging assistance, test-case ideas and documentation drafting.
+- I reviewed and adapted suggested changes in the project, ran the backend test suite and frontend production build, and am responsible for validating the final implementation.
+- AI-generated suggestions were not treated as proof of correctness; application behavior was checked with project tests and manual verification.
+- I can explain the application architecture, API flow, MCP integration, agent tools, database collections and safety/confirmation workflow.
+
+Only keep statements that you can truthfully explain during the AI interview.
+
+## Feature status
+
+| Feature                               | Status                                                                |
+| ------------------------------------- | --------------------------------------------------------------------- |
+| Authentication and user profile       | Implemented                                                           |
+| Restaurant and menu APIs              | Implemented                                                           |
+| Cart and order preview/confirmation   | Implemented                                                           |
+| MCP server and agent tool integration | Implemented; confirm exact challenge tool contract                    |
+| G1 streaming responses                | Implemented; preserve during deployment changes                       |
+| G2 preference memory                  | Implemented; final manual verification required                       |
+| Hinglish support                      | Implemented at prompt/agent level; final manual verification required |
+| G3 live tracking enhancements         | Not included in current scope                                         |
+| M6 full 25-intent end-to-end run      | Pending; previous run was partial                                     |
+| Production deployment                 | Pending until live URL is tested                                      |
+
+## Known limitations
+
+- Delivery ETA is a simulation based on preparation time and straight-line geographic distance, not live traffic.
+- Orders are simulated; no real restaurant, payment gateway or delivery partner is connected.
+- LLM availability and rate limits depend on the configured Groq account and model.
+- The full M6 benchmark must be completed with at least 25 end-to-end intents before claiming full evaluation completion.
+
+## Author
+
+Sakshi Vilas Kadam  
+Generative AI Developer | AI/ML Engineer  
+GitHub: https://github.com/SAKSHI31438
