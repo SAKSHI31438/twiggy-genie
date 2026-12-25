@@ -10,13 +10,11 @@ import {
   Star,
   Clock,
   Search,
-  Navigation,
+  LoaderCircle,
 } from "lucide-react";
 
 export default function RestaurantBrowser({ onAddedToCart }) {
-  const { user } = useAuth();
-
-  const city = user?.city?.trim() || "";
+  const { user, updateUser } = useAuth();
 
   const [restaurants, setRestaurants] = useState([]);
   const [selectedRestaurant, setSelectedRestaurant] = useState(null);
@@ -24,35 +22,41 @@ export default function RestaurantBrowser({ onAddedToCart }) {
 
   const [loading, setLoading] = useState(true);
   const [menuLoading, setMenuLoading] = useState(false);
+  const [filterLoading, setFilterLoading] = useState(false);
+
   const [error, setError] = useState("");
   const [adding, setAdding] = useState("");
   const [search, setSearch] = useState("");
 
   const [mode, setMode] = useState("all");
+  const [selectedCity, setSelectedCity] = useState("");
 
-  // Load restaurants using the city saved in the user's profile.
-  const loadRestaurants = async () => {
+  // --------------------------------------------------
+  // NORMALIZE RESTAURANT RESPONSE
+  // --------------------------------------------------
+
+  const getRestaurantList = (result) => {
+    if (Array.isArray(result)) return result;
+
+    return result?.restaurants || result?.items || [];
+  };
+
+  // --------------------------------------------------
+  // LOAD ALL RESTAURANTS
+  // --------------------------------------------------
+
+  const loadAllRestaurants = async () => {
     try {
       setLoading(true);
       setError("");
-
-      const result = await commerceAPI.restaurants(city);
-
-      const list = Array.isArray(result)
-        ? result
-        : result.restaurants || result.items || [];
-
-      const cityRestaurants = city
-        ? list.filter(
-            (restaurant) =>
-              (restaurant.city || "").trim().toLowerCase() ===
-              city.toLowerCase(),
-          )
-        : list;
-
-      setRestaurants(cityRestaurants);
-      setMode("all");
       setSearch("");
+
+      // Empty city means all restaurants.
+      const result = await commerceAPI.restaurants("");
+
+      setRestaurants(getRestaurantList(result));
+      setSelectedCity("");
+      setMode("all");
     } catch (err) {
       setError(err.message || "Unable to load restaurants.");
       setRestaurants([]);
@@ -61,50 +65,78 @@ export default function RestaurantBrowser({ onAddedToCart }) {
     }
   };
 
-  // Nearby means restaurants in the saved profile city.
-  // No GPS or browser location access is used.
-  const loadNearbyRestaurants = async () => {
+  // --------------------------------------------------
+  // FILTER USING SAVED PROFILE CITY
+  // --------------------------------------------------
+
+  const filterByMyCity = async () => {
     try {
+      setFilterLoading(true);
       setLoading(true);
       setError("");
 
+      // Fetch the latest profile directly from backend.
+      const profileResponse = await commerceAPI.profile();
+
+      const profile =
+        profileResponse?.user || profileResponse?.profile || profileResponse;
+
+      const city = (
+        profile?.city ||
+        profile?.location?.city ||
+        user?.city ||
+        ""
+      ).trim();
+
       if (!city) {
-        setError("Please add your city in My Profile first.");
+        setError(
+          "Please add your city in My Profile first and save your changes.",
+        );
         setRestaurants([]);
+        setMode("city");
         return;
       }
 
+      // Keep AuthContext synchronized with latest profile.
+      updateUser?.(profile);
+
+      // Fetch restaurants matching saved profile city.
       const result = await commerceAPI.restaurants(city);
 
-      const list = Array.isArray(result)
-        ? result
-        : result.restaurants || result.items || [];
+      const list = getRestaurantList(result);
 
-      const nearbyList = list.filter(
-        (restaurant) =>
-          (restaurant.city || "").trim().toLowerCase() === city.toLowerCase(),
-      );
-
-      setRestaurants(nearbyList);
-      setMode("nearby");
+      setRestaurants(list);
+      setSelectedCity(city);
+      setMode("city");
       setSearch("");
 
-      if (nearbyList.length === 0) {
+      if (list.length === 0) {
         setError(`No restaurants found in ${city}.`);
       }
     } catch (err) {
-      setError(err.message || "Unable to find restaurants.");
+      setError(err.message || "Unable to filter restaurants by your city.");
+      setRestaurants([]);
     } finally {
       setLoading(false);
+      setFilterLoading(false);
     }
   };
 
-  useEffect(() => {
-    loadRestaurants();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [city]);
+  // --------------------------------------------------
+  // INITIAL LOAD: ALWAYS SHOW ALL RESTAURANTS
+  // --------------------------------------------------
 
-  // Open restaurant menu.
+  useEffect(() => {
+    loadAllRestaurants();
+
+    // Initial load only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // --------------------------------------------------
+  // OPEN RESTAURANT MENU
+  // --------------------------------------------------
+
   const openMenu = async (restaurant) => {
     setSelectedRestaurant(restaurant);
     setDishes([]);
@@ -126,7 +158,10 @@ export default function RestaurantBrowser({ onAddedToCart }) {
     }
   };
 
-  // Add dish to cart.
+  // --------------------------------------------------
+  // ADD DISH TO CART
+  // --------------------------------------------------
+
   const addDish = async (dish) => {
     const dishId = dish.id || dish.dish_id;
 
@@ -135,6 +170,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
       setError("");
 
       await commerceAPI.addToCart(dishId, 1);
+
       onAddedToCart?.();
     } catch (err) {
       setError(err.message || "Unable to add item to cart.");
@@ -143,25 +179,44 @@ export default function RestaurantBrowser({ onAddedToCart }) {
     }
   };
 
+  // --------------------------------------------------
+  // SEARCH FILTER
+  // --------------------------------------------------
+
   const filteredRestaurants = restaurants.filter((restaurant) => {
     const searchText = search.toLowerCase();
 
     return (
       restaurant.name?.toLowerCase().includes(searchText) ||
-      restaurant.cuisine?.toLowerCase().includes(searchText)
+      restaurant.cuisine?.toLowerCase().includes(searchText) ||
+      restaurant.city?.toLowerCase().includes(searchText)
     );
   });
+
+  // --------------------------------------------------
+  // LOADING SCREEN
+  // --------------------------------------------------
 
   if (loading && !selectedRestaurant) {
     return (
       <section className="browse-section">
         <div className="browse-loading">
           <Utensils size={32} />
-          <p>Finding restaurants in {city || "your city"}...</p>
+          <p>
+            {filterLoading
+              ? "Finding restaurants in your saved city..."
+              : mode === "city"
+                ? `Finding restaurants in ${selectedCity || "your city"}...`
+                : "Loading all restaurants..."}
+          </p>
         </div>
       </section>
     );
   }
+
+  // --------------------------------------------------
+  // UI
+  // --------------------------------------------------
 
   return (
     <section className="browse-section">
@@ -170,26 +225,23 @@ export default function RestaurantBrowser({ onAddedToCart }) {
           <span className="eyebrow">DISCOVER GOOD FOOD</span>
 
           <h1>
-            {mode === "nearby" ? "Restaurants Near You" : "All Restaurants"}
+            {mode === "city"
+              ? `Restaurants in ${selectedCity}`
+              : "All Restaurants"}
           </h1>
 
           <p>
-            {mode === "nearby"
-              ? `Restaurants based on your saved profile location: ${city}.`
-              : "Explore restaurants and discover something delicious."}
+            {mode === "city"
+              ? `Showing restaurants in your saved city: ${selectedCity}.`
+              : "Explore restaurants from all available cities."}
           </p>
         </div>
-
-        {mode === "nearby" && city && (
-          <div className="browse-location">
-            <MapPin size={17} />
-            <span>{city}</span>
-          </div>
-        )}
       </div>
 
       {!selectedRestaurant && (
         <>
+          {/* RESTAURANT FILTER BUTTONS */}
+
           <div
             className="browse-mode-switch"
             style={{
@@ -204,7 +256,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
               className={`primary-button ${
                 mode === "all" ? "" : "secondary-button"
               }`}
-              onClick={loadRestaurants}
+              onClick={loadAllRestaurants}
               disabled={loading}
             >
               <Utensils size={16} />
@@ -214,34 +266,22 @@ export default function RestaurantBrowser({ onAddedToCart }) {
             <button
               type="button"
               className={`primary-button ${
-                mode === "nearby" ? "" : "secondary-button"
+                mode === "city" ? "" : "secondary-button"
               }`}
-              onClick={loadNearbyRestaurants}
-              disabled={loading}
+              onClick={filterByMyCity}
+              disabled={loading || filterLoading}
             >
-              <Navigation size={16} />
-              Restaurants Near Me
+              {filterLoading ? (
+                <LoaderCircle size={16} className="spin" />
+              ) : (
+                <MapPin size={16} />
+              )}
+
+              {filterLoading ? "Filtering..." : "Filter by My City"}
             </button>
           </div>
 
-          {mode === "nearby" && city && (
-            <div
-              className="browse-location"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "8px",
-                marginBottom: "18px",
-                padding: "10px 14px",
-                borderRadius: "10px",
-              }}
-            >
-              <MapPin size={17} />
-              <span>
-                <strong>Your Profile Location:</strong> {city}
-              </span>
-            </div>
-          )}
+          {/* SEARCH */}
 
           <div className="browse-search">
             <Search size={19} />
@@ -255,11 +295,14 @@ export default function RestaurantBrowser({ onAddedToCart }) {
 
           <div className="browse-count">
             <strong>{filteredRestaurants.length}</strong> restaurants found
+            {mode === "city" && selectedCity && <span> in {selectedCity}</span>}
           </div>
         </>
       )}
 
       {error && <div className="error-message">{error}</div>}
+
+      {/* RESTAURANT MENU */}
 
       {selectedRestaurant ? (
         <div className="menu-view">
@@ -294,7 +337,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
 
                 <span>
                   <MapPin size={14} />
-                  {selectedRestaurant.city || city}
+                  {selectedRestaurant.city || selectedCity || "India"}
                 </span>
               </div>
             </div>
@@ -408,7 +451,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
                   <div className="restaurant-meta">
                     <span>
                       <MapPin size={14} />
-                      {restaurant.city || city || "India"}
+                      {restaurant.city || "India"}
                     </span>
 
                     <span>
@@ -433,12 +476,16 @@ export default function RestaurantBrowser({ onAddedToCart }) {
           <Utensils size={35} />
 
           <h3>
-            {mode === "nearby"
-              ? "No restaurants found in your profile city"
-              : `No restaurants found in ${city || "this location"}`}
+            {mode === "city"
+              ? `No restaurants found in ${selectedCity || "your city"}`
+              : "No restaurants found"}
           </h3>
 
-          <p>Try changing your delivery city in My Profile.</p>
+          <p>
+            {mode === "city"
+              ? "Try All Restaurants or check your saved city in My Profile."
+              : "No restaurants are currently available."}
+          </p>
         </div>
       )}
     </section>

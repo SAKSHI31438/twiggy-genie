@@ -33,6 +33,7 @@ async function readResponse(response) {
   const text = await response.text();
 
   if (!text) return {};
+
   try {
     return JSON.parse(text);
   } catch {
@@ -53,6 +54,7 @@ export async function apiRequest(endpoint, options = {}) {
   });
 
   const data = await readResponse(response);
+
   if (!response.ok) {
     throw new Error(
       formatApiError(data, `Request failed (${response.status})`),
@@ -68,6 +70,7 @@ export async function apiRequest(endpoint, options = {}) {
 
 async function streamRequest(endpoint, payload, onEvent, signal) {
   const token = localStorage.getItem("twiggy_token");
+
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     method: "POST",
     headers: {
@@ -81,6 +84,7 @@ async function streamRequest(endpoint, payload, onEvent, signal) {
 
   if (!response.ok) {
     const errorData = await readResponse(response);
+
     throw new Error(
       formatApiError(
         errorData,
@@ -103,6 +107,7 @@ async function streamRequest(endpoint, payload, onEvent, signal) {
 
     let eventName = "message";
     const dataLines = [];
+
     for (const line of rawEvent.split(/\r?\n/)) {
       if (line.startsWith(":")) continue;
 
@@ -124,6 +129,7 @@ async function streamRequest(endpoint, payload, onEvent, signal) {
     } catch {
       data = { text: rawData };
     }
+
     onEvent?.({ event: eventName, data });
   };
 
@@ -195,12 +201,14 @@ export const agentAPI = {
 // --------------------------------------------------
 
 export const commerceAPI = {
-  // Uses profile city only. No GPS or live-location coordinates.
-  restaurants: (city) => {
+  // No city = all restaurants.
+  // City provided = restaurants from that city only.
+  // No GPS or live-location parameters.
+  restaurants: (city = "") => {
     const params = new URLSearchParams();
 
-    if (city) {
-      params.set("city", city);
+    if (city?.trim()) {
+      params.set("city", city.trim());
     }
 
     const query = params.toString();
