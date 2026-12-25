@@ -1,5 +1,5 @@
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.dependencies import get_current_user
 from app.database.connection import db
@@ -24,17 +24,16 @@ def get_restaurants(
     max_price_band: int | None = Query(default=None, ge=1, le=4),
     current_user: dict = Depends(get_current_user),
 ):
-    # Always use the city saved in the authenticated user's profile.
-    profile_city = (
-        current_user.get("city") or ""
-    ).strip()
+    """
+    If city is provided, filter restaurants by that city.
+    If city is empty or missing, return restaurants from all cities.
 
-    # Do not allow a query parameter to override the profile city.
-    selected_city = profile_city
+    No GPS or live-location filtering.
+    """
 
     filters = RestaurantSearchFilters(
         name=name,
-        city=selected_city,
+        city=city.strip() if city and city.strip() else None,
         cuisine=cuisine,
         veg_type=veg_type,
         min_rating=min_rating,
@@ -48,7 +47,6 @@ def get_restaurants(
 
     return {
         "total": len(restaurants),
-        "city": selected_city,
         "restaurants": restaurants,
     }
 
@@ -59,16 +57,11 @@ def get_restaurant(
     current_user: dict = Depends(get_current_user),
 ):
     restaurant = restaurants_collection.find_one(
-        {
-            "id": restaurant_id,
-            "city": current_user.get("city"),
-        },
+        {"id": restaurant_id},
         {"_id": 0},
     )
 
     if not restaurant:
-        from fastapi import HTTPException
-
         raise HTTPException(
             status_code=404,
             detail="Restaurant not found",
