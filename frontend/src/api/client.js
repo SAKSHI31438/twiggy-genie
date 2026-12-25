@@ -1,5 +1,47 @@
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000"
+).replace(/\/+$/, "");
+
+function formatApiError(
+  data,
+  fallback = "Something went wrong. Please try again.",
+) {
+  const detail = data?.detail;
+
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+
+        const field = Array.isArray(item.loc)
+          ? item.loc.filter((part) => part !== "body").join(" → ")
+          : "";
+
+        const message = item.msg || item.message || "Invalid value";
+
+        return field ? `${field}: ${message}` : message;
+      })
+      .join("\n");
+  }
+
+  if (typeof detail === "string") return detail;
+  if (typeof data?.message === "string") return data.message;
+  if (typeof data === "string" && data.trim()) return data;
+
+  return fallback;
+}
+
+async function readResponse(response) {
+  const text = await response.text();
+
+  if (!text) return {};
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { message: text };
+  }
+}
 
 export async function apiRequest(endpoint, options = {}) {
   const token = localStorage.getItem("twiggy_token");
@@ -13,10 +55,12 @@ export async function apiRequest(endpoint, options = {}) {
     },
   });
 
-  const data = await response.json().catch(() => ({}));
+  const data = await readResponse(response);
 
   if (!response.ok) {
-    throw new Error(data.detail || data.message || "Something went wrong");
+    throw new Error(
+      formatApiError(data, `Request failed (${response.status})`),
+    );
   }
 
   return data;
@@ -41,10 +85,13 @@ async function streamRequest(endpoint, payload, onEvent, signal) {
   });
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
+    const errorData = await readResponse(response);
 
     throw new Error(
-      errorData.detail || errorData.message || "Unable to connect to Genie",
+      formatApiError(
+        errorData,
+        `Unable to connect to Genie (${response.status})`,
+      ),
     );
   }
 
@@ -63,15 +110,15 @@ async function streamRequest(endpoint, payload, onEvent, signal) {
     let eventName = "message";
     const dataLines = [];
 
-    rawEvent.split(/\r?\n/).forEach((line) => {
+    for (const line of rawEvent.split(/\r?\n/)) {
+      if (line.startsWith(":")) continue;
+
       if (line.startsWith("event:")) {
         eventName = line.slice(6).trim();
-      }
-
-      if (line.startsWith("data:")) {
+      } else if (line.startsWith("data:")) {
         dataLines.push(line.slice(5).trimStart());
       }
-    });
+    }
 
     if (!dataLines.length) return;
 
@@ -85,10 +132,7 @@ async function streamRequest(endpoint, payload, onEvent, signal) {
       data = { text: rawData };
     }
 
-    onEvent?.({
-      event: eventName,
-      data,
-    });
+    onEvent?.({ event: eventName, data });
   };
 
   try {
@@ -97,12 +141,9 @@ async function streamRequest(endpoint, payload, onEvent, signal) {
 
       if (done) break;
 
-      buffer += decoder.decode(value, {
-        stream: true,
-      });
+      buffer += decoder.decode(value, { stream: true });
 
       const events = buffer.split(/\r?\n\r?\n/);
-
       buffer = events.pop() || "";
 
       events.forEach(processEvent);
@@ -165,7 +206,8 @@ export const commerceAPI = {
   restaurants: (city) =>
     apiRequest(`/api/restaurants/?city=${encodeURIComponent(city || "")}`),
 
-  menu: (restaurantId) => apiRequest(`/api/menus/${restaurantId}`),
+  menu: (restaurantId) =>
+    apiRequest(`/api/menus/${encodeURIComponent(restaurantId)}`),
 
   cart: () => apiRequest("/api/cart/"),
 
@@ -179,7 +221,7 @@ export const commerceAPI = {
     }),
 
   removeFromCart: (dishId) =>
-    apiRequest(`/api/cart/items/${dishId}`, {
+    apiRequest(`/api/cart/items/${encodeURIComponent(dishId)}`, {
       method: "DELETE",
     }),
 
@@ -190,7 +232,8 @@ export const commerceAPI = {
 
   orders: () => apiRequest("/api/orders/"),
 
-  trackOrder: (orderId) => apiRequest(`/api/orders/${orderId}/track`),
+  trackOrder: (orderId) =>
+    apiRequest(`/api/orders/${encodeURIComponent(orderId)}/track`),
 
   profile: () => apiRequest("/api/users/me"),
 

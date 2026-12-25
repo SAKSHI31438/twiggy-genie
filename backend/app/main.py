@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from mcp.server.transport_security import TransportSecuritySettings
 
 from app.api.routes import agent
 from app.database.connection import client, db
@@ -103,5 +104,21 @@ def health():
 
 # Mount MCP after registering normal REST routes.
 # The SDK's default Streamable HTTP path is /mcp.
-app.mount("/", mcp.streamable_http_app())
+mcp_transport_security = TransportSecuritySettings(
+    enable_dns_rebinding_protection=True,
+    allowed_hosts=[
+        "twiggy-genie-api-y8ve.onrender.com",
+        "twiggy-genie-api-y8ve.onrender.com:*",
+    ],
+    allowed_origins=[
+        "https://twiggy-genie-murex.vercel.app",
+    ],
+)
+
+app.mount(
+    "/",
+    mcp.streamable_http_app(
+        transport_security=mcp_transport_security
+    ),
+)
 
