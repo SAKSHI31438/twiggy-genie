@@ -1,101 +1,247 @@
-import axios from "axios";
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000"
+).replace(/\/+$/, "");
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+function formatApiError(
+  data,
+  fallback = "Something went wrong. Please try again.",
+) {
+  const detail = data?.detail;
 
-const api = axios.create({
-  baseURL: API_BASE_URL,
-  headers: {
-    "Content-Type": "application/json",
-  },
-});
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => {
+        if (typeof item === "string") return item;
 
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("token");
-
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+        const field = Array.isArray(item.loc)
+          ? item.loc.filter((part) => part !== "body").join(" → ")
+          : "";
+        const message = item.msg || item.message || "Invalid value";
+        return field ? `${field}: ${message}` : message;
+      })
+      .join("\n");
   }
 
-  return config;
-});
+  if (typeof detail === "string") return detail;
+  if (typeof data?.message === "string") return data.message;
+  if (typeof data === "string" && data.trim()) return data;
 
-const apiRequest = async (url, options = {}) => {
+  return fallback;
+}
+
+async function readResponse(response) {
+  const text = await response.text();
+
+  if (!text) return {};
   try {
-    const response = await api({
-      url,
-      ...options,
-    });
-
-    return response.data;
-  } catch (error) {
-    throw error.response?.data || error;
+    return JSON.parse(text);
+  } catch {
+    return { message: text };
   }
-};
+}
+
+export async function apiRequest(endpoint, options = {}) {
+  const token = localStorage.getItem("twiggy_token");
+
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
+  });
+
+  const data = await readResponse(response);
+  if (!response.ok) {
+    throw new Error(
+      formatApiError(data, `Request failed (${response.status})`),
+    );
+  }
+
+  return data;
+}
+
+// --------------------------------------------------
+// SSE STREAM READER
+// --------------------------------------------------
+
+async function streamRequest(endpoint, payload, onEvent, signal) {
+  const token = localStorage.getItem("twiggy_token");
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!response.ok) {
+    const errorData = await readResponse(response);
+    throw new Error(
+      formatApiError(
+        errorData,
+        `Unable to connect to Genie (${response.status})`,
+      ),
+    );
+  }
+
+  if (!response.body) {
+    throw new Error("Streaming is not supported by this response");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+
+  let buffer = "";
+
+  const processEvent = (rawEvent) => {
+    if (!rawEvent.trim()) return;
+
+    let eventName = "message";
+    const dataLines = [];
+    for (const line of rawEvent.split(/\r?\n/)) {
+      if (line.startsWith(":")) continue;
+
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+
+    if (!dataLines.length) return;
+
+    const rawData = dataLines.join("\n");
+
+    let data;
+
+    try {
+      data = JSON.parse(rawData);
+    } catch {
+      data = { text: rawData };
+    }
+    onEvent?.({ event: eventName, data });
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      const events = buffer.split(/\r?\n\r?\n/);
+      buffer = events.pop() || "";
+
+      events.forEach(processEvent);
+    }
+
+    buffer += decoder.decode();
+
+    if (buffer.trim()) {
+      processEvent(buffer);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+// --------------------------------------------------
+// AUTH APIs
+// --------------------------------------------------
 
 export const authAPI = {
-  signup: (data) =>
+  signup: (payload) =>
     apiRequest("/api/auth/signup", {
       method: "POST",
-      data,
+      body: JSON.stringify(payload),
     }),
 
-  login: (data) =>
+  login: (payload) =>
     apiRequest("/api/auth/login", {
       method: "POST",
-      data,
-    }),
-
-  me: () => apiRequest("/api/auth/me"),
-};
-
-export const profileAPI = {
-  get: () => apiRequest("/api/profile/"),
-
-  update: (data) =>
-    apiRequest("/api/profile/", {
-      method: "PUT",
-      data,
+      body: JSON.stringify(payload),
     }),
 };
+
+// --------------------------------------------------
+// AGENT APIs
+// --------------------------------------------------
+
+export const agentAPI = {
+  chat: (payload) =>
+    apiRequest("/api/agent/chat", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  streamChat: (payload, onEvent, signal) =>
+    streamRequest("/api/agent/chat/stream", payload, onEvent, signal),
+
+  confirmOrder: (payload) =>
+    apiRequest("/api/agent/confirm-order", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+};
+
+// --------------------------------------------------
+// COMMERCE APIs
+// --------------------------------------------------
 
 export const commerceAPI = {
-  // Uses the city saved in the user's profile.
-  // No GPS coordinates or live-location parameters.
-  restaurants: (city) =>
-    apiRequest(`/api/restaurants/?city=${encodeURIComponent(city || "")}`),
+  // Uses profile city only. No GPS or live-location coordinates.
+  restaurants: (city) => {
+    const params = new URLSearchParams();
 
-  restaurant: (restaurantId) => apiRequest(`/api/restaurants/${restaurantId}`),
+    if (city) {
+      params.set("city", city);
+    }
 
-  menu: (restaurantId) => apiRequest(`/api/restaurants/${restaurantId}/menu`),
+    const query = params.toString();
+
+    return apiRequest(`/api/restaurants/${query ? `?${query}` : ""}`);
+  },
+
+  menu: (restaurantId) =>
+    apiRequest(`/api/menus/${encodeURIComponent(restaurantId)}`),
 
   cart: () => apiRequest("/api/cart/"),
 
-  addToCart: (data) =>
+  addToCart: (dishId, quantity = 1) =>
     apiRequest("/api/cart/items", {
       method: "POST",
-      data,
+      body: JSON.stringify({
+        dish_id: dishId,
+        quantity,
+      }),
     }),
 
-  updateCartItem: (itemId, data) =>
-    apiRequest(`/api/cart/items/${itemId}`, {
-      method: "PUT",
-      data,
-    }),
-
-  removeFromCart: (itemId) =>
-    apiRequest(`/api/cart/items/${itemId}`, {
+  removeFromCart: (dishId) =>
+    apiRequest(`/api/cart/items/${encodeURIComponent(dishId)}`, {
       method: "DELETE",
     }),
 
-  checkout: (data) =>
-    apiRequest("/api/orders/checkout", {
-      method: "POST",
-      data,
+  clearCart: () =>
+    apiRequest("/api/cart/", {
+      method: "DELETE",
     }),
 
   orders: () => apiRequest("/api/orders/"),
 
-  order: (orderId) => apiRequest(`/api/orders/${orderId}`),
-};
+  trackOrder: (orderId) =>
+    apiRequest(`/api/orders/${encodeURIComponent(orderId)}/track`),
 
-export default api;
+  profile: () => apiRequest("/api/users/me"),
+
+  updateProfile: (payload) =>
+    apiRequest("/api/users/me", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+};
