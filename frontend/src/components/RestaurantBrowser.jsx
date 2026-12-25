@@ -11,91 +11,7 @@ import {
   Clock,
   Search,
   Navigation,
-  LoaderCircle,
 } from "lucide-react";
-
-const NEARBY_RADIUS_KM = 10;
-
-function getCurrentPosition() {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error("Your browser does not support location detection."));
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        resolve({
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          radiusKm: NEARBY_RADIUS_KM,
-        });
-      },
-      (error) => {
-        let message = "Unable to detect your location.";
-
-        if (error.code === error.PERMISSION_DENIED) {
-          message =
-            "Location permission denied. Please allow location access in your browser settings.";
-        } else if (error.code === error.POSITION_UNAVAILABLE) {
-          message = "Your current location is unavailable.";
-        } else if (error.code === error.TIMEOUT) {
-          message = "Location request timed out. Please try again.";
-        }
-
-        reject(new Error(message));
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 0,
-      },
-    );
-  });
-}
-
-async function getLocationLabel(latitude, longitude) {
-  try {
-    const params = new URLSearchParams({
-      format: "jsonv2",
-      lat: String(latitude),
-      lon: String(longitude),
-      zoom: "18",
-      addressdetails: "1",
-    });
-
-    const response = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?${params}`,
-      {
-        headers: {
-          Accept: "application/json",
-          "Accept-Language": "en",
-        },
-      },
-    );
-
-    if (!response.ok) {
-      throw new Error("Unable to identify your area.");
-    }
-
-    const data = await response.json();
-    const address = data.address || {};
-
-    const parts = [
-      address.road,
-      address.neighbourhood || address.suburb,
-      address.city || address.town || address.village,
-    ].filter(Boolean);
-
-    if (parts.length) {
-      return [...new Set(parts)].join(", ");
-    }
-
-    return data.display_name || "Your detected location";
-  } catch {
-    return `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
-  }
-}
 
 export default function RestaurantBrowser({ onAddedToCart }) {
   const { user } = useAuth();
@@ -108,21 +24,14 @@ export default function RestaurantBrowser({ onAddedToCart }) {
 
   const [loading, setLoading] = useState(true);
   const [menuLoading, setMenuLoading] = useState(false);
-  const [locationLoading, setLocationLoading] = useState(false);
-
   const [error, setError] = useState("");
   const [adding, setAdding] = useState("");
   const [search, setSearch] = useState("");
 
   const [mode, setMode] = useState("all");
-  const [userLocation, setUserLocation] = useState(null);
-  const [locationLabel, setLocationLabel] = useState("");
 
-  // --------------------------------------------------
-  // LOAD ALL RESTAURANTS
-  // --------------------------------------------------
-
-  const loadAllRestaurants = async () => {
+  // Load restaurants using the city saved in the user's profile.
+  const loadRestaurants = async () => {
     try {
       setLoading(true);
       setError("");
@@ -143,8 +52,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
 
       setRestaurants(cityRestaurants);
       setMode("all");
-      setUserLocation(null);
-      setLocationLabel("");
+      setSearch("");
     } catch (err) {
       setError(err.message || "Unable to load restaurants.");
       setRestaurants([]);
@@ -153,62 +61,50 @@ export default function RestaurantBrowser({ onAddedToCart }) {
     }
   };
 
-  // --------------------------------------------------
-  // LOAD NEARBY RESTAURANTS
-  // --------------------------------------------------
-
+  // Nearby means restaurants in the saved profile city.
+  // No GPS or browser location access is used.
   const loadNearbyRestaurants = async () => {
     try {
-      setLocationLoading(true);
       setLoading(true);
       setError("");
 
-      const location = await getCurrentPosition();
+      if (!city) {
+        setError("Please add your city in My Profile first.");
+        setRestaurants([]);
+        return;
+      }
 
-      const label = await getLocationLabel(
-        location.latitude,
-        location.longitude,
-      );
-
-      const result = await commerceAPI.restaurants(city, location);
+      const result = await commerceAPI.restaurants(city);
 
       const list = Array.isArray(result)
         ? result
         : result.restaurants || result.items || [];
 
-      setRestaurants(list);
-      setUserLocation(location);
-      setLocationLabel(label);
+      const nearbyList = list.filter(
+        (restaurant) =>
+          (restaurant.city || "").trim().toLowerCase() === city.toLowerCase(),
+      );
+
+      setRestaurants(nearbyList);
       setMode("nearby");
       setSearch("");
 
-      if (list.length === 0) {
-        setError(
-          `No restaurants found within ${NEARBY_RADIUS_KM} km of your location.`,
-        );
+      if (nearbyList.length === 0) {
+        setError(`No restaurants found in ${city}.`);
       }
     } catch (err) {
-      setError(err.message || "Unable to find nearby restaurants.");
+      setError(err.message || "Unable to find restaurants.");
     } finally {
       setLoading(false);
-      setLocationLoading(false);
     }
   };
 
-  // --------------------------------------------------
-  // INITIAL LOAD
-  // --------------------------------------------------
-
   useEffect(() => {
-    loadAllRestaurants();
-    // Load the complete restaurant list on page entry.
+    loadRestaurants();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [city]);
 
-  // --------------------------------------------------
-  // OPEN RESTAURANT MENU
-  // --------------------------------------------------
-
+  // Open restaurant menu.
   const openMenu = async (restaurant) => {
     setSelectedRestaurant(restaurant);
     setDishes([]);
@@ -224,16 +120,13 @@ export default function RestaurantBrowser({ onAddedToCart }) {
         Array.isArray(result) ? result : result.dishes || result.items || [],
       );
     } catch (err) {
-      setError(err.message);
+      setError(err.message || "Unable to load menu.");
     } finally {
       setMenuLoading(false);
     }
   };
 
-  // --------------------------------------------------
-  // ADD DISH TO CART
-  // --------------------------------------------------
-
+  // Add dish to cart.
   const addDish = async (dish) => {
     const dishId = dish.id || dish.dish_id;
 
@@ -244,15 +137,11 @@ export default function RestaurantBrowser({ onAddedToCart }) {
       await commerceAPI.addToCart(dishId, 1);
       onAddedToCart?.();
     } catch (err) {
-      setError(err.message);
+      setError(err.message || "Unable to add item to cart.");
     } finally {
       setAdding("");
     }
   };
-
-  // --------------------------------------------------
-  // SEARCH FILTER
-  // --------------------------------------------------
 
   const filteredRestaurants = restaurants.filter((restaurant) => {
     const searchText = search.toLowerCase();
@@ -263,28 +152,16 @@ export default function RestaurantBrowser({ onAddedToCart }) {
     );
   });
 
-  // --------------------------------------------------
-  // LOADING SCREEN
-  // --------------------------------------------------
-
   if (loading && !selectedRestaurant) {
     return (
       <section className="browse-section">
         <div className="browse-loading">
           <Utensils size={32} />
-          <p>
-            {locationLoading
-              ? "Detecting your location and finding nearby restaurants..."
-              : `Finding restaurants in ${city || "your city"}...`}
-          </p>
+          <p>Finding restaurants in {city || "your city"}...</p>
         </div>
       </section>
     );
   }
-
-  // --------------------------------------------------
-  // UI
-  // --------------------------------------------------
 
   return (
     <section className="browse-section">
@@ -293,28 +170,26 @@ export default function RestaurantBrowser({ onAddedToCart }) {
           <span className="eyebrow">DISCOVER GOOD FOOD</span>
 
           <h1>
-            {mode === "nearby" ? "Restaurants Near Me" : "All Restaurants"}
+            {mode === "nearby" ? "Restaurants Near You" : "All Restaurants"}
           </h1>
 
           <p>
             {mode === "nearby"
-              ? `Restaurants within ${NEARBY_RADIUS_KM} km of your current location.`
+              ? `Restaurants based on your saved profile location: ${city}.`
               : "Explore restaurants and discover something delicious."}
           </p>
         </div>
 
-        {mode === "nearby" && locationLabel && (
+        {mode === "nearby" && city && (
           <div className="browse-location">
             <MapPin size={17} />
-            <span>{locationLabel}</span>
+            <span>{city}</span>
           </div>
         )}
       </div>
 
       {!selectedRestaurant && (
         <>
-          {/* RESTAURANT MODE SWITCH */}
-
           <div
             className="browse-mode-switch"
             style={{
@@ -329,7 +204,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
               className={`primary-button ${
                 mode === "all" ? "" : "secondary-button"
               }`}
-              onClick={loadAllRestaurants}
+              onClick={loadRestaurants}
               disabled={loading}
             >
               <Utensils size={16} />
@@ -342,21 +217,14 @@ export default function RestaurantBrowser({ onAddedToCart }) {
                 mode === "nearby" ? "" : "secondary-button"
               }`}
               onClick={loadNearbyRestaurants}
-              disabled={loading || locationLoading}
+              disabled={loading}
             >
-              {locationLoading ? (
-                <LoaderCircle size={16} className="spin" />
-              ) : (
-                <Navigation size={16} />
-              )}
-
-              {locationLoading ? "Finding Near Me..." : "Restaurants Near Me"}
+              <Navigation size={16} />
+              Restaurants Near Me
             </button>
           </div>
 
-          {/* LOCATION TAG ONLY IN NEARBY MODE */}
-
-          {mode === "nearby" && userLocation && (
+          {mode === "nearby" && city && (
             <div
               className="browse-location"
               style={{
@@ -370,7 +238,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
             >
               <MapPin size={17} />
               <span>
-                <strong>Your Location:</strong> {locationLabel}
+                <strong>Your Profile Location:</strong> {city}
               </span>
             </div>
           )}
@@ -387,7 +255,6 @@ export default function RestaurantBrowser({ onAddedToCart }) {
 
           <div className="browse-count">
             <strong>{filteredRestaurants.length}</strong> restaurants found
-            {mode === "nearby" && <span> within {NEARBY_RADIUS_KM} km</span>}
           </div>
         </>
       )}
@@ -429,13 +296,6 @@ export default function RestaurantBrowser({ onAddedToCart }) {
                   <MapPin size={14} />
                   {selectedRestaurant.city || city}
                 </span>
-
-                {selectedRestaurant.distance_km != null && (
-                  <span>
-                    <Navigation size={14} />
-                    {selectedRestaurant.distance_km} km away
-                  </span>
-                )}
               </div>
             </div>
           </div>
@@ -557,23 +417,6 @@ export default function RestaurantBrowser({ onAddedToCart }) {
                     </span>
                   </div>
 
-                  {mode === "nearby" && restaurant.distance_km != null && (
-                    <p
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "6px",
-                        margin: "10px 0",
-                        fontSize: "13px",
-                      }}
-                    >
-                      <Navigation size={14} />
-                      {restaurant.distance_km} km away
-                      {restaurant.delivery_eta_minutes != null &&
-                        ` · ${restaurant.delivery_eta_minutes} min delivery`}
-                    </p>
-                  )}
-
                   <button
                     className="primary-button"
                     onClick={() => openMenu(restaurant)}
@@ -591,15 +434,11 @@ export default function RestaurantBrowser({ onAddedToCart }) {
 
           <h3>
             {mode === "nearby"
-              ? "No nearby restaurants found"
+              ? "No restaurants found in your profile city"
               : `No restaurants found in ${city || "this location"}`}
           </h3>
 
-          <p>
-            {mode === "nearby"
-              ? "Try again from another location or switch to All Restaurants."
-              : "Try changing your delivery city in My Profile."}
-          </p>
+          <p>Try changing your delivery city in My Profile.</p>
         </div>
       )}
     </section>
