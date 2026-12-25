@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { commerceAPI } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+
 import {
   MapPin,
   Plus,
@@ -9,62 +10,204 @@ import {
   Star,
   Clock,
   Search,
+  Navigation,
+  LoaderCircle,
 } from "lucide-react";
+
+const NEARBY_RADIUS_KM = 10;
+
+function getCurrentPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error("Your browser does not support location detection."));
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        resolve({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          radiusKm: NEARBY_RADIUS_KM,
+        });
+      },
+      (error) => {
+        let message = "Unable to detect your location.";
+
+        if (error.code === error.PERMISSION_DENIED) {
+          message =
+            "Location permission denied. Please allow location access in your browser settings.";
+        } else if (error.code === error.POSITION_UNAVAILABLE) {
+          message = "Your current location is unavailable.";
+        } else if (error.code === error.TIMEOUT) {
+          message = "Location request timed out. Please try again.";
+        }
+
+        reject(new Error(message));
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+      },
+    );
+  });
+}
+
+async function getLocationLabel(latitude, longitude) {
+  try {
+    const params = new URLSearchParams({
+      format: "jsonv2",
+      lat: String(latitude),
+      lon: String(longitude),
+      zoom: "18",
+      addressdetails: "1",
+    });
+
+    const response = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?${params}`,
+      {
+        headers: {
+          Accept: "application/json",
+          "Accept-Language": "en",
+        },
+      },
+    );
+
+    if (!response.ok) {
+      throw new Error("Unable to identify your area.");
+    }
+
+    const data = await response.json();
+    const address = data.address || {};
+
+    const parts = [
+      address.road,
+      address.neighbourhood || address.suburb,
+      address.city || address.town || address.village,
+    ].filter(Boolean);
+
+    if (parts.length) {
+      return [...new Set(parts)].join(", ");
+    }
+
+    return data.display_name || "Your detected location";
+  } catch {
+    return `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+  }
+}
 
 export default function RestaurantBrowser({ onAddedToCart }) {
   const { user } = useAuth();
+
   const city = user?.city?.trim() || "";
 
   const [restaurants, setRestaurants] = useState([]);
   const [selectedRestaurant, setSelectedRestaurant] = useState(null);
   const [dishes, setDishes] = useState([]);
+
   const [loading, setLoading] = useState(true);
   const [menuLoading, setMenuLoading] = useState(false);
+  const [locationLoading, setLocationLoading] = useState(false);
+
   const [error, setError] = useState("");
   const [adding, setAdding] = useState("");
   const [search, setSearch] = useState("");
 
-  useEffect(() => {
-    let active = true;
+  const [mode, setMode] = useState("all");
+  const [userLocation, setUserLocation] = useState(null);
+  const [locationLabel, setLocationLabel] = useState("");
 
-    async function loadRestaurants() {
-      try {
-        setLoading(true);
-        setError("");
-        setRestaurants([]);
-        setSelectedRestaurant(null);
-        setDishes([]);
+  // --------------------------------------------------
+  // LOAD ALL RESTAURANTS
+  // --------------------------------------------------
 
-        const result = await commerceAPI.restaurants(city);
+  const loadAllRestaurants = async () => {
+    try {
+      setLoading(true);
+      setError("");
 
-        const list = Array.isArray(result)
-          ? result
-          : result.restaurants || result.items || [];
+      const result = await commerceAPI.restaurants(city);
 
-        if (!active) return;
+      const list = Array.isArray(result)
+        ? result
+        : result.restaurants || result.items || [];
 
-        const cityRestaurants = city
-          ? list.filter(
-              (restaurant) =>
-                (restaurant.city || "").trim().toLowerCase() ===
-                city.toLowerCase(),
-            )
-          : list;
+      const cityRestaurants = city
+        ? list.filter(
+            (restaurant) =>
+              (restaurant.city || "").trim().toLowerCase() ===
+              city.toLowerCase(),
+          )
+        : list;
 
-        setRestaurants(cityRestaurants);
-      } catch (err) {
-        if (active) setError(err.message);
-      } finally {
-        if (active) setLoading(false);
-      }
+      setRestaurants(cityRestaurants);
+      setMode("all");
+      setUserLocation(null);
+      setLocationLabel("");
+    } catch (err) {
+      setError(err.message || "Unable to load restaurants.");
+      setRestaurants([]);
+    } finally {
+      setLoading(false);
     }
+  };
 
-    loadRestaurants();
+  // --------------------------------------------------
+  // LOAD NEARBY RESTAURANTS
+  // --------------------------------------------------
 
-    return () => {
-      active = false;
-    };
+  const loadNearbyRestaurants = async () => {
+    try {
+      setLocationLoading(true);
+      setLoading(true);
+      setError("");
+
+      const location = await getCurrentPosition();
+
+      const label = await getLocationLabel(
+        location.latitude,
+        location.longitude,
+      );
+
+      const result = await commerceAPI.restaurants(city, location);
+
+      const list = Array.isArray(result)
+        ? result
+        : result.restaurants || result.items || [];
+
+      setRestaurants(list);
+      setUserLocation(location);
+      setLocationLabel(label);
+      setMode("nearby");
+      setSearch("");
+
+      if (list.length === 0) {
+        setError(
+          `No restaurants found within ${NEARBY_RADIUS_KM} km of your location.`,
+        );
+      }
+    } catch (err) {
+      setError(err.message || "Unable to find nearby restaurants.");
+    } finally {
+      setLoading(false);
+      setLocationLoading(false);
+    }
+  };
+
+  // --------------------------------------------------
+  // INITIAL LOAD
+  // --------------------------------------------------
+
+  useEffect(() => {
+    loadAllRestaurants();
+    // Load the complete restaurant list on page entry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [city]);
+
+  // --------------------------------------------------
+  // OPEN RESTAURANT MENU
+  // --------------------------------------------------
 
   const openMenu = async (restaurant) => {
     setSelectedRestaurant(restaurant);
@@ -74,6 +217,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
 
     try {
       const restaurantId = restaurant.id || restaurant.restaurant_id;
+
       const result = await commerceAPI.menu(restaurantId);
 
       setDishes(
@@ -85,6 +229,10 @@ export default function RestaurantBrowser({ onAddedToCart }) {
       setMenuLoading(false);
     }
   };
+
+  // --------------------------------------------------
+  // ADD DISH TO CART
+  // --------------------------------------------------
 
   const addDish = async (dish) => {
     const dishId = dish.id || dish.dish_id;
@@ -102,6 +250,10 @@ export default function RestaurantBrowser({ onAddedToCart }) {
     }
   };
 
+  // --------------------------------------------------
+  // SEARCH FILTER
+  // --------------------------------------------------
+
   const filteredRestaurants = restaurants.filter((restaurant) => {
     const searchText = search.toLowerCase();
 
@@ -111,36 +263,121 @@ export default function RestaurantBrowser({ onAddedToCart }) {
     );
   });
 
-  if (loading) {
+  // --------------------------------------------------
+  // LOADING SCREEN
+  // --------------------------------------------------
+
+  if (loading && !selectedRestaurant) {
     return (
       <section className="browse-section">
         <div className="browse-loading">
           <Utensils size={32} />
-          <p>Finding restaurants in {city || "your location"}...</p>
+          <p>
+            {locationLoading
+              ? "Detecting your location and finding nearby restaurants..."
+              : `Finding restaurants in ${city || "your city"}...`}
+          </p>
         </div>
       </section>
     );
   }
+
+  // --------------------------------------------------
+  // UI
+  // --------------------------------------------------
 
   return (
     <section className="browse-section">
       <div className="browse-header">
         <div>
           <span className="eyebrow">DISCOVER GOOD FOOD</span>
-          <h1>Restaurants near you</h1>
-          <p>Explore restaurants and discover something delicious.</p>
+
+          <h1>
+            {mode === "nearby" ? "Restaurants Near Me" : "All Restaurants"}
+          </h1>
+
+          <p>
+            {mode === "nearby"
+              ? `Restaurants within ${NEARBY_RADIUS_KM} km of your current location.`
+              : "Explore restaurants and discover something delicious."}
+          </p>
         </div>
 
-        <div className="browse-location">
-          <MapPin size={17} />
-          <span>{city || "Your location"}</span>
-        </div>
+        {mode === "nearby" && locationLabel && (
+          <div className="browse-location">
+            <MapPin size={17} />
+            <span>{locationLabel}</span>
+          </div>
+        )}
       </div>
 
       {!selectedRestaurant && (
         <>
+          {/* RESTAURANT MODE SWITCH */}
+
+          <div
+            className="browse-mode-switch"
+            style={{
+              display: "flex",
+              gap: "12px",
+              flexWrap: "wrap",
+              margin: "20px 0",
+            }}
+          >
+            <button
+              type="button"
+              className={`primary-button ${
+                mode === "all" ? "" : "secondary-button"
+              }`}
+              onClick={loadAllRestaurants}
+              disabled={loading}
+            >
+              <Utensils size={16} />
+              All Restaurants
+            </button>
+
+            <button
+              type="button"
+              className={`primary-button ${
+                mode === "nearby" ? "" : "secondary-button"
+              }`}
+              onClick={loadNearbyRestaurants}
+              disabled={loading || locationLoading}
+            >
+              {locationLoading ? (
+                <LoaderCircle size={16} className="spin" />
+              ) : (
+                <Navigation size={16} />
+              )}
+
+              {locationLoading ? "Finding Near Me..." : "Restaurants Near Me"}
+            </button>
+          </div>
+
+          {/* LOCATION TAG ONLY IN NEARBY MODE */}
+
+          {mode === "nearby" && userLocation && (
+            <div
+              className="browse-location"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                marginBottom: "18px",
+                padding: "10px 14px",
+                borderRadius: "10px",
+              }}
+            >
+              <MapPin size={17} />
+              <span>
+                <strong>Your Location:</strong> {locationLabel}
+              </span>
+            </div>
+          )}
+
           <div className="browse-search">
             <Search size={19} />
+
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -150,6 +387,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
 
           <div className="browse-count">
             <strong>{filteredRestaurants.length}</strong> restaurants found
+            {mode === "nearby" && <span> within {NEARBY_RADIUS_KM} km</span>}
           </div>
         </>
       )}
@@ -177,17 +415,27 @@ export default function RestaurantBrowser({ onAddedToCart }) {
 
             <div>
               <span className="eyebrow">RESTAURANT MENU</span>
+
               <h2>{selectedRestaurant.name}</h2>
               <p>{selectedRestaurant.cuisine}</p>
+
               <div className="restaurant-meta">
                 <span>
                   <Star size={14} fill="currentColor" />
                   {selectedRestaurant.rating ?? "—"}
                 </span>
+
                 <span>
                   <MapPin size={14} />
                   {selectedRestaurant.city || city}
                 </span>
+
+                {selectedRestaurant.distance_km != null && (
+                  <span>
+                    <Navigation size={14} />
+                    {selectedRestaurant.distance_km} km away
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -197,6 +445,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
               <h2>Explore the menu</h2>
               <p>Choose your favourite dishes.</p>
             </div>
+
             <span>{dishes.length} items</span>
           </div>
 
@@ -224,6 +473,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
                     <div className="food-card-body">
                       <div className="food-title-row">
                         <h3>{dish.name}</h3>
+
                         <span
                           className={`veg-dot ${
                             dish.veg_type === "nonveg"
@@ -275,6 +525,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
                   <div className="restaurant-art-circle">
                     <Utensils size={35} />
                   </div>
+
                   <span className="restaurant-art-label">
                     GOOD FOOD · GOOD MOOD
                   </span>
@@ -283,6 +534,7 @@ export default function RestaurantBrowser({ onAddedToCart }) {
                 <div className="restaurant-card-body">
                   <div className="restaurant-title">
                     <h3>{restaurant.name}</h3>
+
                     <span className="rating-pill">
                       <Star size={13} fill="currentColor" />
                       {restaurant.rating ?? "—"}
@@ -298,11 +550,29 @@ export default function RestaurantBrowser({ onAddedToCart }) {
                       <MapPin size={14} />
                       {restaurant.city || city || "India"}
                     </span>
+
                     <span>
                       <Clock size={14} />
                       {restaurant.is_open === false ? "Closed" : "Available"}
                     </span>
                   </div>
+
+                  {mode === "nearby" && restaurant.distance_km != null && (
+                    <p
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        margin: "10px 0",
+                        fontSize: "13px",
+                      }}
+                    >
+                      <Navigation size={14} />
+                      {restaurant.distance_km} km away
+                      {restaurant.delivery_eta_minutes != null &&
+                        ` · ${restaurant.delivery_eta_minutes} min delivery`}
+                    </p>
+                  )}
 
                   <button
                     className="primary-button"
@@ -318,8 +588,18 @@ export default function RestaurantBrowser({ onAddedToCart }) {
       ) : (
         <div className="browse-empty">
           <Utensils size={35} />
-          <h3>No restaurants found in {city || "this location"}</h3>
-          <p>Try changing your delivery city in My Profile.</p>
+
+          <h3>
+            {mode === "nearby"
+              ? "No nearby restaurants found"
+              : `No restaurants found in ${city || "this location"}`}
+          </h3>
+
+          <p>
+            {mode === "nearby"
+              ? "Try again from another location or switch to All Restaurants."
+              : "Try changing your delivery city in My Profile."}
+          </p>
         </div>
       )}
     </section>

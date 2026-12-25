@@ -18,7 +18,6 @@ function formatApiError(
           : "";
 
         const message = item.msg || item.message || "Invalid value";
-
         return field ? `${field}: ${message}` : message;
       })
       .join("\n");
@@ -203,8 +202,27 @@ export const agentAPI = {
 // --------------------------------------------------
 
 export const commerceAPI = {
-  restaurants: (city) =>
-    apiRequest(`/api/restaurants/?city=${encodeURIComponent(city || "")}`),
+  restaurants: (city, location = null) => {
+    const params = new URLSearchParams();
+
+    if (city) {
+      params.set("city", city);
+    }
+
+    if (
+      location &&
+      Number.isFinite(location.latitude) &&
+      Number.isFinite(location.longitude)
+    ) {
+      params.set("user_lat", String(location.latitude));
+      params.set("user_lng", String(location.longitude));
+      params.set("radius_km", String(location.radiusKm || 10));
+    }
+
+    const query = params.toString();
+
+    return apiRequest(`/api/restaurants/${query ? `?${query}` : ""}`);
+  },
 
   menu: (restaurantId) =>
     apiRequest(`/api/menus/${encodeURIComponent(restaurantId)}`),
